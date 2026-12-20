@@ -1,4 +1,9 @@
 import { create } from "zustand";
+import {
+  filterOppositeGenderMatches,
+  type Gender,
+  getOppositeGender,
+} from "../utils/matching";
 
 export interface ProfileFamilyDetails {
   fatherName: string;
@@ -47,6 +52,7 @@ export interface MatchProfile {
   verified: boolean;
   photoLocked: boolean;
   photoUrl?: string;
+  gender: Gender;
 
   // Optional rich detail fields for 12.x View Profile
   memberId?: string;
@@ -241,8 +247,10 @@ export function formatHeightDisplay(totalInches: number): string {
 }
 
 export const INITIAL_PROFILES: MatchProfile[] = [
+  // Female profiles
   {
     id: "p1",
+    gender: "Female",
     name: "Shruti Deshmukh",
     age: 26,
     heightInches: 65,
@@ -301,6 +309,7 @@ export const INITIAL_PROFILES: MatchProfile[] = [
   },
   {
     id: "p2",
+    gender: "Female",
     name: "Aishwarya Bhosale",
     age: 28,
     heightInches: 65,
@@ -336,6 +345,7 @@ export const INITIAL_PROFILES: MatchProfile[] = [
   },
   {
     id: "p3",
+    gender: "Female",
     name: "Priyanka Pawar",
     age: 31,
     heightInches: 65,
@@ -369,6 +379,7 @@ export const INITIAL_PROFILES: MatchProfile[] = [
   },
   {
     id: "p4",
+    gender: "Female",
     name: "Aishwarya Awalekar",
     age: 28,
     heightInches: 65,
@@ -397,6 +408,7 @@ export const INITIAL_PROFILES: MatchProfile[] = [
   },
   {
     id: "p5",
+    gender: "Female",
     name: "Snehal Jadhav",
     age: 29,
     heightInches: 66,
@@ -425,6 +437,7 @@ export const INITIAL_PROFILES: MatchProfile[] = [
   },
   {
     id: "p6",
+    gender: "Female",
     name: "Rutuja Patil",
     age: 27,
     heightInches: 65,
@@ -453,6 +466,7 @@ export const INITIAL_PROFILES: MatchProfile[] = [
   },
   {
     id: "p7",
+    gender: "Female",
     name: "Meera Sawant",
     age: 26,
     heightInches: 67,
@@ -481,6 +495,7 @@ export const INITIAL_PROFILES: MatchProfile[] = [
   },
   {
     id: "p8",
+    gender: "Female",
     name: "Tanvi Chavan",
     age: 30,
     heightInches: 68,
@@ -509,6 +524,7 @@ export const INITIAL_PROFILES: MatchProfile[] = [
   },
   {
     id: "p9",
+    gender: "Female",
     name: "Komal Shinde",
     age: 25,
     heightInches: 63,
@@ -537,6 +553,7 @@ export const INITIAL_PROFILES: MatchProfile[] = [
   },
   {
     id: "p10",
+    gender: "Female",
     name: "Pallavi More",
     age: 29,
     heightInches: 65,
@@ -562,6 +579,374 @@ export const INITIAL_PROFILES: MatchProfile[] = [
     birthTime: "3:20 PM",
     jobLocation: "Pune",
     nativePlace: "Pune",
+  },
+
+  // Male profiles
+  {
+    id: "p11",
+    gender: "Male",
+    name: "Omkar Kulkarni",
+    age: 28,
+    heightInches: 70,
+    heightLabel: "5.10 ft",
+    city: "Pune",
+    state: "Maharashtra",
+    country: "India",
+    subCaste: "96 Kuli Maratha",
+    education: "BE Computer, COEP",
+    profession: "Software Engineer",
+    workCity: "Pune",
+    earning: "₹10–15 Lakh",
+    diet: "Vegetarian",
+    maritalStatus: "Unmarried",
+    manglik: "No",
+    managedByLabel: "Family",
+    profileCode: "401",
+    postedDate: "14 Oct 2026",
+    verified: true,
+    photoLocked: false,
+    memberId: "MS160401",
+    dobLabel: "12-Apr-1998",
+    birthTime: "7:15 AM",
+    about:
+      "Grounded and family-oriented engineer working in Pune. Enjoy trekking, badminton, and weekend drives with family.",
+    jobLocation: "Infosys, Pune",
+    nativePlace: "Satara",
+    weightLabel: "74 Kg",
+    bloodGroup: "B+",
+    complexion: "Wheatish",
+    physicalDisability: "No - No Physical Disability",
+    spectacles: "No",
+    family: {
+      fatherName: "Suresh Kulkarni (Alive)",
+      motherName: "Sunita Kulkarni (Alive)",
+      brothers: "1, (Unmarried)",
+      sisters: "1, (Married)",
+      nativeRegion: "Satara",
+      nativeVillage: "Karad",
+      familyWealth: "Own Flat, Car, Agricultural Land",
+      familyRelatives: "Deshmukh, Patil, Jadhav, Sawant",
+    },
+    expectations: {
+      age: "24 to 28 Years",
+      height: "5.2 to 5.7 Feet",
+      diet: "Vegetarian",
+      maritalStatus: "Unmarried",
+      caste: "Maratha",
+      manglik: "No",
+      preferredCountry: "India",
+      preferredCity: "Pune, Mumbai",
+      education: "Graduate / Post Graduate",
+      earning: "₹5–10 Lakh",
+    },
+  },
+  {
+    id: "p12",
+    gender: "Male",
+    name: "Rohan Deshmukh",
+    age: 29,
+    heightInches: 71,
+    heightLabel: "5.11 ft",
+    city: "Mumbai",
+    state: "Maharashtra",
+    country: "India",
+    subCaste: "Deshmukh Maratha",
+    education: "MBA, JBIMS Mumbai",
+    profession: "Product Manager",
+    workCity: "Mumbai",
+    earning: "₹10–15 Lakh",
+    diet: "Vegetarian",
+    maritalStatus: "Unmarried",
+    manglik: "No",
+    managedByLabel: "Self",
+    profileCode: "402",
+    postedDate: "14 Oct 2026",
+    verified: true,
+    photoLocked: false,
+    memberId: "MS160402",
+    dobLabel: "05-Sep-1997",
+    birthTime: "9:30 AM",
+    about:
+      "Career-focused yet deeply connected to family values. Passionate about cricket, books, and travel.",
+    jobLocation: "Mumbai",
+    nativePlace: "Kolhapur",
+    weightLabel: "76 Kg",
+    bloodGroup: "O+",
+    complexion: "Fair",
+    physicalDisability: "No - No Physical Disability",
+    spectacles: "Yes",
+  },
+  {
+    id: "p13",
+    gender: "Male",
+    name: "Siddharth Patil",
+    age: 27,
+    heightInches: 69,
+    heightLabel: "5.9 ft",
+    city: "Kolhapur",
+    state: "Maharashtra",
+    country: "India",
+    subCaste: "96 Kuli Maratha",
+    education: "M.Tech, VJTI Mumbai",
+    profession: "Data Engineer",
+    workCity: "Pune",
+    earning: "₹6–10 Lakh",
+    diet: "Vegetarian",
+    maritalStatus: "Unmarried",
+    manglik: "No",
+    managedByLabel: "Family",
+    profileCode: "403",
+    postedDate: "13 Oct 2026",
+    verified: true,
+    photoLocked: true,
+    memberId: "MS160403",
+    dobLabel: "19-Jan-1999",
+    birthTime: "6:10 AM",
+    jobLocation: "Pune",
+    nativePlace: "Kolhapur",
+    weightLabel: "72 Kg",
+    bloodGroup: "A+",
+    complexion: "Wheatish",
+    physicalDisability: "No - No Physical Disability",
+    spectacles: "No",
+  },
+  {
+    id: "p14",
+    gender: "Male",
+    name: "Aditya Bhosale",
+    age: 30,
+    heightInches: 72,
+    heightLabel: "6.0 ft",
+    city: "Pune",
+    state: "Maharashtra",
+    country: "India",
+    subCaste: "Maratha",
+    education: "MBBS, MD, BJMC Pune",
+    profession: "Resident Physician",
+    workCity: "Pune",
+    earning: "₹10–15 Lakh",
+    diet: "Vegetarian",
+    maritalStatus: "Unmarried",
+    manglik: "No",
+    managedByLabel: "Family",
+    profileCode: "404",
+    postedDate: "13 Oct 2026",
+    verified: true,
+    photoLocked: false,
+    memberId: "MS160404",
+    dobLabel: "27-Oct-1996",
+    birthTime: "5:25 AM",
+    jobLocation: "Pune",
+    nativePlace: "Pune",
+    weightLabel: "78 Kg",
+    bloodGroup: "AB+",
+    complexion: "Fair",
+    physicalDisability: "No - No Physical Disability",
+    spectacles: "Yes",
+  },
+  {
+    id: "p15",
+    gender: "Male",
+    name: "Nikhil Pawar",
+    age: 26,
+    heightInches: 68,
+    heightLabel: "5.8 ft",
+    city: "Nashik",
+    state: "Maharashtra",
+    country: "India",
+    subCaste: "Kunbi",
+    education: "BE Mechanical, SPPU",
+    profession: "Design Engineer",
+    workCity: "Pune",
+    earning: "₹6–10 Lakh",
+    diet: "Non-Vegetarian",
+    maritalStatus: "Unmarried",
+    manglik: "No",
+    managedByLabel: "Self",
+    profileCode: "405",
+    postedDate: "12 Oct 2026",
+    verified: true,
+    photoLocked: false,
+    memberId: "MS160405",
+    dobLabel: "08-Mar-2000",
+    birthTime: "10:45 AM",
+    jobLocation: "Pune",
+    nativePlace: "Nashik",
+    weightLabel: "70 Kg",
+    bloodGroup: "B+",
+    complexion: "Wheatish",
+    physicalDisability: "No - No Physical Disability",
+    spectacles: "No",
+  },
+  {
+    id: "p16",
+    gender: "Male",
+    name: "Pranav Jadhav",
+    age: 29,
+    heightInches: 70,
+    heightLabel: "5.10 ft",
+    city: "Satara",
+    state: "Maharashtra",
+    country: "India",
+    subCaste: "96 Kuli Maratha",
+    education: "CA, ICAI",
+    profession: "Chartered Accountant",
+    workCity: "Mumbai",
+    earning: "₹10–15 Lakh",
+    diet: "Vegetarian",
+    maritalStatus: "Unmarried",
+    manglik: "Yes",
+    managedByLabel: "Family",
+    profileCode: "406",
+    postedDate: "12 Oct 2026",
+    verified: true,
+    photoLocked: true,
+    memberId: "MS160406",
+    dobLabel: "14-Jul-1997",
+    birthTime: "4:35 AM",
+    jobLocation: "Mumbai",
+    nativePlace: "Satara",
+    weightLabel: "75 Kg",
+    bloodGroup: "O+",
+    complexion: "Fair",
+    physicalDisability: "No - No Physical Disability",
+    spectacles: "Yes",
+  },
+  {
+    id: "p17",
+    gender: "Male",
+    name: "Tejas Sawant",
+    age: 28,
+    heightInches: 69,
+    heightLabel: "5.9 ft",
+    city: "Mumbai",
+    state: "Maharashtra",
+    country: "India",
+    subCaste: "Konkani Maratha",
+    education: "B.Arch, Sir JJ College",
+    profession: "Architect",
+    workCity: "Mumbai",
+    earning: "₹6–10 Lakh",
+    diet: "Non-Vegetarian",
+    maritalStatus: "Unmarried",
+    manglik: "No",
+    managedByLabel: "Self",
+    profileCode: "407",
+    postedDate: "11 Oct 2026",
+    verified: true,
+    photoLocked: false,
+    memberId: "MS160407",
+    dobLabel: "02-Dec-1998",
+    birthTime: "11:20 AM",
+    jobLocation: "Mumbai",
+    nativePlace: "Ratnagiri",
+    weightLabel: "71 Kg",
+    bloodGroup: "A+",
+    complexion: "Wheatish",
+    physicalDisability: "No - No Physical Disability",
+    spectacles: "No",
+  },
+  {
+    id: "p18",
+    gender: "Male",
+    name: "Kunal Shinde",
+    age: 31,
+    heightInches: 70,
+    heightLabel: "5.10 ft",
+    city: "Chhatrapati Sambhajinagar",
+    state: "Maharashtra",
+    country: "India",
+    subCaste: "Maratha",
+    education: "MBA Finance, PUMBA",
+    profession: "Banking Officer",
+    workCity: "Pune",
+    earning: "₹6–10 Lakh",
+    diet: "Vegetarian",
+    maritalStatus: "Divorced",
+    manglik: "No",
+    managedByLabel: "Family",
+    profileCode: "408",
+    postedDate: "11 Oct 2026",
+    verified: true,
+    photoLocked: false,
+    memberId: "MS160408",
+    dobLabel: "16-May-1995",
+    birthTime: "8:05 AM",
+    jobLocation: "Pune",
+    nativePlace: "Chhatrapati Sambhajinagar",
+    weightLabel: "77 Kg",
+    bloodGroup: "B+",
+    complexion: "Wheatish",
+    physicalDisability: "No - No Physical Disability",
+    spectacles: "Yes",
+  },
+  {
+    id: "p19",
+    gender: "Male",
+    name: "Akash Chavan",
+    age: 27,
+    heightInches: 71,
+    heightLabel: "5.11 ft",
+    city: "Sangli",
+    state: "Maharashtra",
+    country: "India",
+    subCaste: "Kunbi Tirale",
+    education: "B.Tech IT, Walchand College",
+    profession: "Cloud Engineer",
+    workCity: "Pune",
+    earning: "₹10–15 Lakh",
+    diet: "Vegan",
+    maritalStatus: "Unmarried",
+    manglik: "No",
+    managedByLabel: "Self",
+    profileCode: "409",
+    postedDate: "10 Oct 2026",
+    verified: true,
+    photoLocked: false,
+    memberId: "MS160409",
+    dobLabel: "21-Jun-1999",
+    birthTime: "6:50 PM",
+    jobLocation: "Pune",
+    nativePlace: "Sangli",
+    weightLabel: "73 Kg",
+    bloodGroup: "O+",
+    complexion: "Fair",
+    physicalDisability: "No - No Physical Disability",
+    spectacles: "No",
+  },
+  {
+    id: "p20",
+    gender: "Male",
+    name: "Sagar More",
+    age: 30,
+    heightInches: 68,
+    heightLabel: "5.8 ft",
+    city: "Nagpur",
+    state: "Maharashtra",
+    country: "India",
+    subCaste: "96 Kuli Maratha",
+    education: "BE Civil, VNIT Nagpur",
+    profession: "Civil Engineer",
+    workCity: "Pune",
+    earning: "₹5–7 Lakh",
+    diet: "Vegetarian",
+    maritalStatus: "Unmarried",
+    manglik: "No",
+    managedByLabel: "Family",
+    profileCode: "410",
+    postedDate: "10 Oct 2026",
+    verified: true,
+    photoLocked: true,
+    memberId: "MS160410",
+    dobLabel: "30-Nov-1996",
+    birthTime: "3:40 PM",
+    jobLocation: "Pune",
+    nativePlace: "Nagpur",
+    weightLabel: "72 Kg",
+    bloodGroup: "B+",
+    complexion: "Wheatish",
+    physicalDisability: "No - No Physical Disability",
+    spectacles: "No",
   },
 ];
 
@@ -780,11 +1165,17 @@ const DEFAULT_PREFERENCES: PartnerPreferences = {
 
 export function filterProfiles(
   profiles: MatchProfile[],
-  filters: AppliedFilters | null
+  filters: AppliedFilters | null,
+  currentUserGender?: string | null
 ): MatchProfile[] {
-  if (!filters) return profiles;
+  const baseProfiles =
+    currentUserGender !== undefined
+      ? filterOppositeGenderMatches(profiles, currentUserGender)
+      : profiles;
 
-  return profiles.filter((p) => {
+  if (!filters) return baseProfiles;
+
+  return baseProfiles.filter((p) => {
     if (
       filters.ageRange &&
       (p.age < filters.ageRange[0] || p.age > filters.ageRange[1])
@@ -866,7 +1257,10 @@ interface MatchState {
   setPaidMember: (paid: boolean) => void;
   selectPlan: (planId: MembershipPlanId) => void;
 
-  sendConnectRequest: (profileId: string) => ConnectionRequest | null;
+  sendConnectRequest: (
+    profileId: string,
+    currentUserGender?: string | null
+  ) => ConnectionRequest | null;
   acceptRequest: (requestId: string) => void;
   declineRequest: (requestId: string) => void;
   cancelRequest: (requestId: string) => void;
@@ -934,10 +1328,17 @@ export const useMatchStore = create<MatchState>((set, get) => ({
     });
   },
 
-  sendConnectRequest: (profileId) => {
+  sendConnectRequest: (profileId, currentUserGender) => {
     const state = get();
     const profile = state.profiles.find((p) => p.id === profileId);
     if (!profile) return null;
+
+    if (currentUserGender !== undefined) {
+      const targetGender = getOppositeGender(currentUserGender);
+      if (!targetGender || profile.gender !== targetGender) {
+        return null;
+      }
+    }
 
     const existingSent = state.requests.find(
       (r) => r.profileId === profileId && r.status === "sent"

@@ -35,6 +35,7 @@ import {
   YES_NO_OPTIONS,
 } from "../../src/constants/options";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
 import {
   getProfileCopy,
   useOnboardingStore,
@@ -45,6 +46,7 @@ export default function BasicInfoScreen() {
   const relation = useOnboardingStore((state) => state.relation);
   const basicInfo = useOnboardingStore((state) => state.basicInfo);
   const updateBasicInfo = useOnboardingStore((state) => state.updateBasicInfo);
+  const { updateGender } = useProfile();
 
   const [dobOpen, setDobOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
@@ -175,7 +177,10 @@ export default function BasicInfoScreen() {
               placeholder="Select"
               value={basicInfo.gender}
               options={GENDER_OPTIONS}
-              onSelect={(gender) => updateBasicInfo({ gender })}
+              onSelect={(gender) => {
+                updateBasicInfo({ gender });
+                updateGender(gender);
+              }}
             />
             <WheelSelectField
               label="Marital Status"
@@ -290,7 +295,14 @@ export default function BasicInfoScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <StepFooter onPrimaryPress={() => router.push("/(onboarding)/address")} />
+      <StepFooter
+        onPrimaryPress={() => {
+          if (basicInfo.gender) {
+            updateGender(basicInfo.gender);
+          }
+          router.push("/(onboarding)/address");
+        }}
+      />
 
       <DatePickerModal
         visible={dobOpen}

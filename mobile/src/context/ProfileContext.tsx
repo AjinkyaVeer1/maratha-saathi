@@ -1,4 +1,9 @@
 import { createContext, type ReactNode, useContext, useState } from "react";
+import {
+  type Gender,
+  getOppositeGender,
+  normalizeGender,
+} from "../utils/matching";
 
 export interface MemberAddress {
   country: string;
@@ -19,6 +24,9 @@ export const EMPTY_ADDRESS: MemberAddress = {
 };
 
 interface ProfileContextValue {
+  gender: Gender | null;
+  targetMatchGender: Gender | null;
+  updateGender: (next: string | null) => void;
   address: MemberAddress;
   updateAddress: (next: MemberAddress) => void;
 }
@@ -26,23 +34,29 @@ interface ProfileContextValue {
 const ProfileContext = createContext<ProfileContextValue | null>(null);
 
 export function ProfileProvider({ children }: { children: ReactNode }) {
+  const [gender, setGender] = useState<Gender | null>(null);
   const [address, setAddress] = useState<MemberAddress>(EMPTY_ADDRESS);
+
+  const updateGender = (next: string | null) => {
+    setGender(normalizeGender(next));
+  };
 
   const updateAddress = (next: MemberAddress) => {
     setAddress(next);
-    // TODO: once backend is ready, also persist to your API:
-    // apiClient.put("/profile/address", {
-    //   country: next.country,
-    //   state: next.state,
-    //   city: next.city,
-    //   landmark: next.landmark,
-    //   houseFlatNo: next.houseNo,
-    //   pincode: next.postalCode,
-    // });
   };
 
+  const targetMatchGender = getOppositeGender(gender);
+
   return (
-    <ProfileContext.Provider value={{ address, updateAddress }}>
+    <ProfileContext.Provider
+      value={{
+        gender,
+        targetMatchGender,
+        updateGender,
+        address,
+        updateAddress,
+      }}
+    >
       {children}
     </ProfileContext.Provider>
   );

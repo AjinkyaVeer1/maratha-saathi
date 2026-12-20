@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +11,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { MatchCard } from "../../src/components/cards/MatchCard";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
 import {
   type AppliedFilters,
   filterProfiles,
@@ -19,6 +19,7 @@ import {
   useMatchStore,
 } from "../../src/store/matchStore";
 import { useOnboardingStore } from "../../src/store/onboardingStore";
+import { getOppositeGender } from "../../src/utils/matching";
 
 const ITEMS_PER_PAGE = 5;
 
@@ -64,6 +65,13 @@ function buildActiveChips(filters: AppliedFilters | null): ActiveChip[] {
 
 export default function HomeScreen() {
   const fullName = useOnboardingStore((state) => state.basicInfo.fullName);
+  const onboardingGender = useOnboardingStore(
+    (state) => state.basicInfo.gender
+  );
+  const { gender: profileGender } = useProfile();
+
+  const effectiveGender = onboardingGender || profileGender;
+  const targetMatchGender = getOppositeGender(effectiveGender);
 
   const profiles = useMatchStore((state) => state.profiles);
   const savedIds = useMatchStore((state) => state.savedIds);
@@ -84,8 +92,8 @@ export default function HomeScreen() {
   const isFiltered = chips.length > 0;
 
   const filteredProfiles = useMemo(
-    () => filterProfiles(profiles, appliedFilters),
-    [profiles, appliedFilters]
+    () => filterProfiles(profiles, appliedFilters, effectiveGender),
+    [profiles, appliedFilters, effectiveGender]
   );
 
   const totalPages = Math.max(
@@ -95,7 +103,7 @@ export default function HomeScreen() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [appliedFilters]);
+  }, [appliedFilters, targetMatchGender]);
 
   const pageProfiles = useMemo(() => {
     const start = (currentPage - 1) * ITEMS_PER_PAGE;
@@ -179,7 +187,7 @@ export default function HomeScreen() {
         ) : null}
 
         {/* 11.3 After Filter: Active chips + Clear + match count */}
-        {isFiltered ? (
+        {isFiltered && targetMatchGender ? (
           <View style={styles.filterSummaryWrap}>
             <View style={styles.chipsRowWrap}>
               <ScrollView
@@ -221,7 +229,25 @@ export default function HomeScreen() {
         ) : null}
 
         {/* Match cards feed */}
-        {pageProfiles.length > 0 ? (
+        {!targetMatchGender ? (
+          <View style={styles.emptyCard}>
+            <Ionicons
+              name="person-outline"
+              size={34}
+              color={COLORS.accent}
+            />
+            <Text style={styles.emptyTitle}>Set your gender to see matches</Text>
+            <Text style={styles.emptySubtitle}>
+              Complete your basic details so we can show compatible profiles.
+            </Text>
+            <Pressable
+              onPress={() => router.push("/(onboarding)/basic-info")}
+              style={styles.emptyBtn}
+            >
+              <Text style={styles.emptyBtnText}>Complete Basic Info</Text>
+            </Pressable>
+          </View>
+        ) : pageProfiles.length > 0 ? (
           <View style={styles.cardsList}>
             {pageProfiles.map((profile) => (
               <MatchCard
