@@ -1,0 +1,1306 @@
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Alert,
+  Image,
+  Modal,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { router, useLocalSearchParams } from "expo-router";
+import Svg, { Path } from "react-native-svg";
+import { COLORS, RADIUS, SPACING } from "../src/constants/theme";
+import {
+  type MatchProfile,
+  type ProfileExpectations,
+  type ProfileFamilyDetails,
+  useMatchStore,
+} from "../src/store/matchStore";
+
+type ProfileTabKey = "about" | "family" | "preferences";
+
+const TABS: ReadonlyArray<{ key: ProfileTabKey; label: string }> = [
+  { key: "about", label: "About" },
+  { key: "family", label: "Family" },
+  { key: "preferences", label: "Preferences" },
+];
+
+const DEFAULT_FAMILY: ProfileFamilyDetails = {
+  fatherName: "Not specified",
+  motherName: "Not specified",
+  brothers: "Not specified",
+  sisters: "Not specified",
+  nativeRegion: "Maharashtra",
+  nativeVillage: "Not specified",
+  familyWealth: "Not specified",
+  familyRelatives: "Not specified",
+};
+
+const DEFAULT_EXPECTATIONS: ProfileExpectations = {
+  age: "26 to 30 Years",
+  height: "5.5 to 5.10 Feet",
+  diet: "Vegetarian",
+  maritalStatus: "Unmarried",
+  caste: "Maratha",
+  manglik: "No",
+  preferredCountry: "India",
+  preferredCity: "Pune, Mumbai",
+  education: "Graduate / Post Graduate",
+  earning: "₹5–10 Lakh",
+};
+
+function SwastikaIcon({
+  size = 17,
+  color = COLORS.gunaText,
+}: {
+  size?: number;
+  color?: string;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      {/* Traditional clockwise Hindu swastika */}
+      <Path
+        d="M12 4V20M4 12H20M12 4H20M20 12V20M12 20H4M4 12V4"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="square"
+        strokeLinejoin="miter"
+      />
+    </Svg>
+  );
+}
+
+function buildScallopPath(
+  lobes = 12,
+  cx = 12,
+  cy = 12,
+  outerR = 11.4,
+  innerR = 7.6
+): string {
+  const count = lobes * 2;
+  const pts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < count; i += 1) {
+    // Start at -90 deg so a peak sits straight at 12 o'clock
+    const angle = (i * Math.PI) / lobes - Math.PI / 2;
+    const r = i % 2 === 0 ? outerR : innerR;
+    pts.push({
+      x: cx + r * Math.cos(angle),
+      y: cy + r * Math.sin(angle),
+    });
+  }
+
+  const mid = (a: { x: number; y: number }, b: { x: number; y: number }) => ({
+    x: (a.x + b.x) / 2,
+    y: (a.y + b.y) / 2,
+  });
+
+  const start = mid(pts[count - 1], pts[0]);
+  let d = `M${start.x.toFixed(2)} ${start.y.toFixed(2)}`;
+  for (let i = 0; i < count; i += 1) {
+    const v = pts[i];
+    const nextMid = mid(v, pts[(i + 1) % count]);
+    d += ` Q${v.x.toFixed(2)} ${v.y.toFixed(2)} ${nextMid.x.toFixed(2)} ${nextMid.y.toFixed(2)}`;
+  }
+  return `${d} Z`;
+}
+
+const VERIFIED_SEAL_PATH = buildScallopPath();
+
+function VerifiedBadgeIcon({ size = 24 }: { size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d={VERIFIED_SEAL_PATH} fill={COLORS.accent} />
+      <Path
+        d="M8.6 12.2L10.9 14.5L15.6 9.6"
+        stroke="#FFFFFF"
+        strokeWidth={2.3}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function BookmarkIcon({
+  size = 17,
+  color = COLORS.textPrimary,
+  filled = false,
+}: {
+  size?: number;
+  color?: string;
+  filled?: boolean;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M5.5 5.5A2 2 0 0 1 7.5 3.5H16.5A2 2 0 0 1 18.5 5.5V20.5L12 16.6L5.5 20.5Z"
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill={filled ? color : "none"}
+      />
+    </Svg>
+  );
+}
+
+interface DetailRowProps {
+  icon: ReactNode;
+  label: string;
+  value: string;
+}
+
+function DetailRow({ icon, label, value }: DetailRowProps) {
+  return (
+    <View style={styles.detailRow}>
+      <View style={styles.detailIconCircle}>{icon}</View>
+      <View style={styles.detailTextWrap}>
+        <Text style={styles.detailLabel}>{label}</Text>
+        <Text style={styles.detailValue}>{value}</Text>
+      </View>
+    </View>
+  );
+}
+
+function buildPhotoSlides(profile: MatchProfile): Array<string | null> {
+  if (profile.photos && profile.photos.length > 0) {
+    return profile.photos;
+  }
+  if (profile.photoUrl) {
+    return [profile.photoUrl, profile.photoUrl, profile.photoUrl];
+  }
+  return [null, null, null];
+}
+
+function buildBirthLine(profile: MatchProfile): string {
+  const parts: string[] = [];
+  if (profile.dobLabel) parts.push(profile.dobLabel);
+  if (profile.birthTime) parts.push(profile.birthTime);
+  parts.push(profile.city);
+  return parts.join("  •  ");
+}
+
+function formatHeightWithoutUnit(heightLabel: string): string {
+  return heightLabel.replace(/\s*ft\.?$/i, "").trim();
+}
+
+export default function ViewProfileScreen() {
+  const { width } = useWindowDimensions();
+  const params = useLocalSearchParams<{
+    profileId?: string;
+    requestId?: string;
+    from?: string;
+  }>();
+
+  const profiles = useMatchStore((state) => state.profiles);
+  const savedIds = useMatchStore((state) => state.savedIds);
+  const requests = useMatchStore((state) => state.requests);
+  const isPaidMember = useMatchStore((state) => state.isPaidMember);
+  const toggleSaved = useMatchStore((state) => state.toggleSaved);
+  const sendConnectRequest = useMatchStore((state) => state.sendConnectRequest);
+
+  const [activeTab, setActiveTab] = useState<ProfileTabKey>("about");
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [confirmVisible, setConfirmVisible] = useState(false);
+
+  const autoDismissRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (autoDismissRef.current) {
+        clearTimeout(autoDismissRef.current);
+      }
+    };
+  }, []);
+
+  const profileId =
+    typeof params.profileId === "string" ? params.profileId : undefined;
+
+  const profile = useMemo(
+    () => profiles.find((item) => item.id === profileId) ?? profiles[0],
+    [profiles, profileId]
+  );
+
+  const isSaved = profile ? savedIds.includes(profile.id) : false;
+  const openedFromAccepted = params.from === "request-detail";
+
+  const isRequestSent = profile
+    ? requests.some(
+        (item) => item.profileId === profile.id && item.status === "sent"
+      )
+    : false;
+
+  const photoSlides = useMemo(
+    () => (profile ? buildPhotoSlides(profile) : []),
+    [profile]
+  );
+
+  const isLocked = Boolean(profile?.photoLocked && !isPaidMember);
+  const heroHeight = Math.min(Math.round(width * 1.05), 420);
+
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(tabs)/home");
+    }
+  };
+
+  const handlePhotoScroll = (
+    event: NativeSyntheticEvent<NativeScrollEvent>
+  ) => {
+    const offsetX = event.nativeEvent.contentOffset.x;
+    const nextIndex = Math.round(offsetX / Math.max(width, 1));
+    if (nextIndex !== activeSlide) {
+      setActiveSlide(nextIndex);
+    }
+  };
+
+  const handleCheckGunaMilan = () => {
+    if (!profile) return;
+    Alert.alert(
+      "Check Guna Milan",
+      `Kundli / Ashtakoota compatibility matching for ${profile.name} will open here once connected.`
+    );
+  };
+
+  const handleCloseConfirm = () => {
+    if (autoDismissRef.current) {
+      clearTimeout(autoDismissRef.current);
+      autoDismissRef.current = null;
+    }
+    setConfirmVisible(false);
+  };
+
+  const handleSendConnect = () => {
+    if (!profile) return;
+
+    if (openedFromAccepted) {
+      handleBack();
+      return;
+    }
+
+    if (isRequestSent) {
+      return;
+    }
+
+    sendConnectRequest(profile.id);
+    setConfirmVisible(true);
+
+    if (autoDismissRef.current) {
+      clearTimeout(autoDismissRef.current);
+    }
+    autoDismissRef.current = setTimeout(() => {
+      setConfirmVisible(false);
+      autoDismissRef.current = null;
+    }, 1800);
+  };
+
+  if (!profile) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
+        <View style={styles.emptyWrap}>
+          <Text style={styles.emptyText}>Profile not found.</Text>
+          <Pressable onPress={handleBack} style={styles.emptyBtn}>
+            <Text style={styles.emptyBtnText}>Go Back</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const memberCode = profile.memberId ?? `MS160${profile.profileCode}`;
+  const heightFeetText = `${formatHeightWithoutUnit(profile.heightLabel)} Feet`;
+  const family: ProfileFamilyDetails = profile.family ?? {
+    ...DEFAULT_FAMILY,
+    nativeRegion: profile.state,
+    nativeVillage: profile.nativePlace ?? profile.city,
+  };
+  const expectations: ProfileExpectations = profile.expectations ?? {
+    ...DEFAULT_EXPECTATIONS,
+    diet: profile.diet,
+    maritalStatus: profile.maritalStatus,
+    manglik: profile.manglik,
+    preferredCity: profile.city,
+    earning: profile.earning,
+  };
+
+  const aboutDetails: Array<{
+    key: string;
+    label: string;
+    value: string;
+    icon: ReactNode;
+  }> = [
+    {
+      key: "education",
+      label: "Education",
+      value: profile.education,
+      icon: (
+        <Ionicons name="school-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "profession",
+      label: "Profession",
+      value: profile.profession,
+      icon: (
+        <Ionicons
+          name="briefcase-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "jobLocation",
+      label: "Job Location",
+      value: profile.jobLocation ?? profile.workCity,
+      icon: (
+        <Ionicons
+          name="location-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "community",
+      label: "Community",
+      value: profile.subCaste,
+      icon: (
+        <Ionicons name="people-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "nativePlace",
+      label: "Native Place",
+      value: profile.nativePlace ?? profile.city,
+      icon: (
+        <Ionicons
+          name="location-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "income",
+      label: "Annual Income",
+      value: profile.earning,
+      icon: (
+        <MaterialCommunityIcons
+          name="currency-inr"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "height",
+      label: "Height",
+      value: heightFeetText,
+      icon: (
+        <Ionicons name="resize-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "weight",
+      label: "Weight",
+      value: profile.weightLabel ?? "Not specified",
+      icon: (
+        <Ionicons name="scale-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "maritalStatus",
+      label: "Marital Status",
+      value: profile.maritalStatus,
+      icon: (
+        <Ionicons name="heart-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "manglik",
+      label: "Manglik",
+      value: profile.manglik,
+      icon: (
+        <Ionicons name="planet-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "diet",
+      label: "Diet",
+      value: profile.diet,
+      icon: (
+        <Ionicons
+          name="restaurant-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "bloodGroup",
+      label: "Blood Group",
+      value: profile.bloodGroup ?? "Not specified",
+      icon: (
+        <Ionicons name="water-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "complexion",
+      label: "Complexion",
+      value: profile.complexion ?? "Not specified",
+      icon: (
+        <Ionicons name="happy-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "disability",
+      label: "Physical Disability",
+      value: profile.physicalDisability ?? "No - No Physical Disability",
+      icon: (
+        <Ionicons
+          name="accessibility-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "spectacles",
+      label: "Spectacles",
+      value: profile.spectacles ?? "Not specified",
+      icon: (
+        <Ionicons name="glasses-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+  ];
+
+  const familyRows: Array<{
+    key: string;
+    label: string;
+    value: string;
+    icon: ReactNode;
+  }> = [
+    {
+      key: "fatherName",
+      label: "Father's Name",
+      value: family.fatherName,
+      icon: (
+        <Ionicons name="man-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "motherName",
+      label: "Mother's Name",
+      value: family.motherName,
+      icon: (
+        <Ionicons name="woman-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "brothers",
+      label: "Brother",
+      value: family.brothers,
+      icon: (
+        <Ionicons name="people-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "sisters",
+      label: "Sister",
+      value: family.sisters,
+      icon: (
+        <Ionicons name="people-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "nativeRegion",
+      label: "Family Native Region",
+      value: family.nativeRegion,
+      icon: (
+        <Ionicons
+          name="location-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "nativeVillage",
+      label: "Family Native Village/Town",
+      value: family.nativeVillage,
+      icon: (
+        <Ionicons
+          name="location-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "familyWealth",
+      label: "Family Wealth",
+      value: family.familyWealth,
+      icon: (
+        <MaterialCommunityIcons
+          name="currency-inr"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "familyRelatives",
+      label: "Family Relatives",
+      value: family.familyRelatives,
+      icon: (
+        <Ionicons
+          name="git-network-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+  ];
+
+  const expectationRows: Array<{
+    key: string;
+    label: string;
+    value: string;
+    icon: ReactNode;
+  }> = [
+    {
+      key: "age",
+      label: "Age",
+      value: expectations.age,
+      icon: (
+        <Ionicons name="person-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "height",
+      label: "Height",
+      value: expectations.height,
+      icon: (
+        <Ionicons name="resize-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "diet",
+      label: "Diet",
+      value: expectations.diet,
+      icon: (
+        <Ionicons
+          name="restaurant-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "maritalStatus",
+      label: "Marital Status",
+      value: expectations.maritalStatus,
+      icon: (
+        <Ionicons name="heart-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "caste",
+      label: "Caste",
+      value: expectations.caste,
+      icon: (
+        <Ionicons name="people-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "manglik",
+      label: "Manglik",
+      value: expectations.manglik,
+      icon: (
+        <Ionicons name="planet-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "preferredCountry",
+      label: "Preferred Country",
+      value: expectations.preferredCountry,
+      icon: (
+        <Ionicons name="globe-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "preferredCity",
+      label: "Preferred City",
+      value: expectations.preferredCity,
+      icon: (
+        <Ionicons
+          name="location-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "education",
+      label: "Education",
+      value: expectations.education,
+      icon: (
+        <Ionicons name="school-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "earning",
+      label: "Earning",
+      value: expectations.earning,
+      icon: (
+        <MaterialCommunityIcons
+          name="currency-inr"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+  ];
+
+  const ctaLabel = openedFromAccepted
+    ? "View Contact Details"
+    : isRequestSent
+      ? "Connect Request Sent"
+      : "Send Connect Request";
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
+      {/* Top Action Header */}
+      <View style={styles.topBar}>
+        <Pressable
+          onPress={handleBack}
+          hitSlop={12}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+        >
+          <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
+        </Pressable>
+
+        <View style={styles.topRightActions}>
+          {profile.verified ? (
+            <View
+              style={styles.topIconCircle}
+              accessibilityLabel="Verified profile"
+            >
+              <VerifiedBadgeIcon size={24} />
+            </View>
+          ) : null}
+
+          <Pressable
+            onPress={() => toggleSaved(profile.id)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={isSaved ? "Remove bookmark" : "Save profile"}
+            style={({ pressed }) => [
+              styles.topIconCircle,
+              pressed && styles.pressed,
+            ]}
+          >
+            <BookmarkIcon
+              size={17}
+              color={isSaved ? COLORS.accent : COLORS.textPrimary}
+              filled={isSaved}
+            />
+          </Pressable>
+        </View>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Full-Width Photo Carousel */}
+        <View style={[styles.heroContainer, { height: heroHeight }]}>
+          {isLocked ? (
+            <View style={[styles.lockedHero, { width, height: heroHeight }]}>
+              <Ionicons
+                name="lock-closed-outline"
+                size={34}
+                color="rgba(255,255,255,0.85)"
+              />
+              <Text style={styles.lockedText}>
+                Photo visible to paid members only
+              </Text>
+              <Pressable
+                onPress={() => router.push("/plans")}
+                style={({ pressed }) => [
+                  styles.upgradeBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.upgradeBtnText}>Upgrade to view</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <>
+              <ScrollView
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                onMomentumScrollEnd={handlePhotoScroll}
+              >
+                {photoSlides.map((uri, index) => (
+                  <View
+                    key={`${profile.id}-slide-${index}`}
+                    style={[styles.heroSlide, { width, height: heroHeight }]}
+                  >
+                    {uri ? (
+                      <Image
+                        source={{ uri }}
+                        style={styles.heroImage}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View style={styles.heroPlaceholder}>
+                        <View style={styles.heroAvatarCircle}>
+                          <Ionicons
+                            name="person"
+                            size={72}
+                            color={COLORS.pillText}
+                          />
+                        </View>
+                        <Text style={styles.heroSlideHint}>
+                          Photo {index + 1} of {photoSlides.length}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                ))}
+              </ScrollView>
+
+              {/* Carousel Dots */}
+              {photoSlides.length > 1 ? (
+                <View style={styles.dotsRow}>
+                  {photoSlides.map((_, index) => {
+                    const active = index === activeSlide;
+                    return (
+                      <View
+                        key={`dot-${index}`}
+                        style={[
+                          styles.dot,
+                          active ? styles.dotActive : styles.dotInactive,
+                        ]}
+                      />
+                    );
+                  })}
+                </View>
+              ) : null}
+            </>
+          )}
+        </View>
+
+        <View style={styles.body}>
+          {/* Summary Card */}
+          <View style={styles.summaryCard}>
+            <View style={styles.metaTopRow}>
+              <Text numberOfLines={1} style={styles.managedText}>
+                Managed by {profile.managedByLabel}, DOR - {profile.postedDate}
+              </Text>
+              <Text style={styles.idText}>ID - {memberCode}</Text>
+            </View>
+
+            <Text style={styles.nameHeading}>
+              {profile.name}, {profile.age}
+            </Text>
+
+            <Text style={styles.birthLine}>{buildBirthLine(profile)}</Text>
+          </View>
+
+          {/* Segmented Pill Tabs */}
+          <View style={styles.tabBarCard} accessibilityRole="tablist">
+            {TABS.map((tab) => {
+              const active = activeTab === tab.key;
+              return (
+                <Pressable
+                  key={tab.key}
+                  onPress={() => setActiveTab(tab.key)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  style={({ pressed }) => [
+                    styles.tabPill,
+                    active ? styles.tabPillActive : styles.tabPillInactive,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tabPillText,
+                      active && styles.tabPillTextActive,
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* About Tab */}
+          {activeTab === "about" ? (
+            <>
+              <View style={styles.sectionCard}>
+                <Text style={styles.sectionTitle}>About</Text>
+                <Text style={styles.bioText}>
+                  {profile.about ??
+                    `${profile.profession} based in ${profile.workCity}, belonging to ${profile.subCaste}. Looking for a respectful, family-oriented life partner.`}
+                </Text>
+              </View>
+
+              <View style={styles.sectionCard}>
+                <Text style={styles.sectionTitle}>Details</Text>
+                <View style={styles.detailsList}>
+                  {aboutDetails.map((row) => (
+                    <DetailRow
+                      key={row.key}
+                      icon={row.icon}
+                      label={row.label}
+                      value={row.value}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              <Pressable
+                onPress={handleCheckGunaMilan}
+                accessibilityRole="button"
+                accessibilityLabel="Check Guna Milan"
+                style={({ pressed }) => [
+                  styles.gunaBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <SwastikaIcon size={17} color={COLORS.gunaText} />
+                <Text style={styles.gunaBtnText}>Check Guna Milan</Text>
+                <SwastikaIcon size={17} color={COLORS.gunaText} />
+              </Pressable>
+            </>
+          ) : null}
+
+          {/* Family Tab */}
+          {activeTab === "family" ? (
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionTitle}>Family Background</Text>
+              <View style={styles.detailsList}>
+                {familyRows.map((row) => (
+                  <DetailRow
+                    key={row.key}
+                    icon={row.icon}
+                    label={row.label}
+                    value={row.value}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {/* Preferences Tab */}
+          {activeTab === "preferences" ? (
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionTitle}>Expectations</Text>
+              <View style={styles.detailsList}>
+                {expectationRows.map((row) => (
+                  <DetailRow
+                    key={row.key}
+                    icon={row.icon}
+                    label={row.label}
+                    value={row.value}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </ScrollView>
+
+      {/* Bottom Sticky Action Footer */}
+      <View style={styles.footer}>
+        <Pressable
+          onPress={handleSendConnect}
+          disabled={!openedFromAccepted && isRequestSent}
+          accessibilityRole="button"
+          accessibilityLabel={ctaLabel}
+          style={({ pressed }) => [
+            styles.ctaBtn,
+            !openedFromAccepted && isRequestSent && styles.ctaBtnSent,
+            pressed && !isRequestSent && styles.pressed,
+          ]}
+        >
+          <Text style={styles.ctaBtnText}>{ctaLabel}</Text>
+        </Pressable>
+      </View>
+
+      {/* Confirmation Modal */}
+      <Modal
+        visible={confirmVisible}
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={handleCloseConfirm}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={handleCloseConfirm}>
+          <View style={styles.modalCard}>
+            <View style={styles.checkCircle}>
+              <Ionicons
+                name="checkmark"
+                size={34}
+                color={COLORS.verifiedText}
+              />
+            </View>
+            <Text style={styles.modalTitle}>
+              Connection request{"\n"}sent successfully!
+            </Text>
+          </View>
+        </Pressable>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    backgroundColor: COLORS.surface,
+  },
+  backBtn: {
+    width: 32,
+    height: 32,
+    alignItems: "flex-start",
+    justifyContent: "center",
+  },
+  topRightActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  topIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: COLORS.iconBoxBg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  scrollContent: {
+    paddingBottom: SPACING.lg,
+  },
+  heroContainer: {
+    width: "100%",
+    backgroundColor: "#E8DDD6",
+    position: "relative",
+  },
+  heroSlide: {
+    overflow: "hidden",
+  },
+  heroImage: {
+    width: "100%",
+    height: "100%",
+  },
+  heroPlaceholder: {
+    flex: 1,
+    backgroundColor: "#D9C4B8",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+  },
+  heroAvatarCircle: {
+    width: 136,
+    height: 136,
+    borderRadius: 68,
+    backgroundColor: "rgba(90, 56, 37, 0.14)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  heroSlideHint: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.pillText,
+    opacity: 0.75,
+  },
+  lockedHero: {
+    backgroundColor: "#261B16",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: SPACING.lg,
+    gap: 12,
+  },
+  lockedText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#FFFFFF",
+    textAlign: "center",
+  },
+  upgradeBtn: {
+    marginTop: 2,
+    backgroundColor: COLORS.gold,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: RADIUS.sm,
+  },
+  upgradeBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#22180C",
+  },
+  dotsRow: {
+    position: "absolute",
+    bottom: 14,
+    left: 0,
+    right: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  dot: {
+    height: 5,
+    borderRadius: 3,
+  },
+  dotActive: {
+    width: 24,
+    backgroundColor: COLORS.dotActive,
+  },
+  dotInactive: {
+    width: 6,
+    backgroundColor: "rgba(255, 255, 255, 0.8)",
+  },
+  body: {
+    paddingHorizontal: SPACING.md,
+    paddingTop: SPACING.md,
+    gap: 12,
+  },
+  summaryCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    gap: 5,
+  },
+  metaTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  managedText: {
+    flex: 1,
+    fontSize: 10.5,
+    color: COLORS.textSecondary,
+  },
+  idText: {
+    fontSize: 10.5,
+    fontWeight: "600",
+    color: COLORS.gunaText,
+  },
+  nameHeading: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+    letterSpacing: -0.3,
+  },
+  birthLine: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.textPrimary,
+    marginTop: 2,
+  },
+  tabBarCard: {
+    flexDirection: "row",
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.full,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 5,
+    gap: 6,
+  },
+  tabPill: {
+    flex: 1,
+    height: 34,
+    borderRadius: RADIUS.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tabPillActive: {
+    backgroundColor: COLORS.accent,
+  },
+  tabPillInactive: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  tabPillText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.textSecondary,
+  },
+  tabPillTextActive: {
+    color: "#FFFFFF",
+  },
+  sectionCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 16,
+    gap: 12,
+  },
+  sectionTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+  },
+  bioText: {
+    fontSize: 13,
+    lineHeight: 20,
+    color: COLORS.textSecondary,
+  },
+  detailsList: {
+    gap: 14,
+  },
+  detailRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  detailIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: COLORS.iconBoxBg,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 1,
+  },
+  detailTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  detailLabel: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+  },
+  detailValue: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+    lineHeight: 18,
+  },
+  gunaBtn: {
+    height: 48,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.gunaBg,
+    borderWidth: 1,
+    borderColor: COLORS.gunaBorder,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  gunaBtnText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: COLORS.gunaText,
+  },
+  footer: {
+    paddingHorizontal: SPACING.md,
+    paddingTop: 12,
+    paddingBottom: SPACING.md,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  ctaBtn: {
+    height: 48,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.accent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  ctaBtnSent: {
+    backgroundColor: COLORS.danger,
+  },
+  ctaBtnText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.5)",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: SPACING.lg,
+  },
+  modalCard: {
+    width: 230,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    paddingVertical: 26,
+    paddingHorizontal: 20,
+    alignItems: "center",
+    gap: 16,
+  },
+  checkCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 2.8,
+    borderColor: COLORS.verifiedText,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalTitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+    textAlign: "center",
+  },
+  emptyWrap: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  emptyText: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+  },
+  emptyBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  emptyBtnText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.accent,
+  },
+  pressed: {
+    opacity: 0.85,
+  },
+});

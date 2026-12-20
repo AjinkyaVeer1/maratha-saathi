@@ -1,0 +1,49 @@
+import { type ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { Layout } from "./components/Layout";
+import { Dashboard } from "./pages/Dashboard";
+import { LoginPage } from "./pages/LoginPage";
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const token = localStorage.getItem("ms_admin_token");
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+  return <>{children}</>;
+}
+
+function BlankSection() {
+  return <div />;
+}
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<Navigate to="/login" replace />} />
+        <Route path="/login" element={<LoginPage />} />
+
+        <Route
+          element={
+            <RequireAuth>
+              <Layout />
+            </RequireAuth>
+          }
+        >
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/members" element={<BlankSection />} />
+          <Route path="/verification" element={<BlankSection />} />
+          <Route path="/live-activity" element={<BlankSection />} />
+          <Route path="/subscriptions" element={<BlankSection />} />
+          <Route path="/payments" element={<BlankSection />} />
+          <Route path="/reports" element={<BlankSection />} />
+          <Route path="/teams" element={<BlankSection />} />
+          <Route path="/master-data" element={<BlankSection />} />
+          <Route path="/notifications" element={<BlankSection />} />
+        </Route>
+
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}

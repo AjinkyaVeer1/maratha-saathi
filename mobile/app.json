@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "Maratha Saathi",
+    "slug": "maratha-saathi",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "marathasaathi",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FCFBFA"
+        }
+      ],
+      "expo-status-bar",
+      "expo-font",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

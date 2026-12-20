@@ -1,0 +1,513 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
+import { MatchCard } from "../../src/components/cards/MatchCard";
+import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import {
+  type AppliedFilters,
+  filterProfiles,
+  formatHeightDots,
+  useMatchStore,
+} from "../../src/store/matchStore";
+import { useOnboardingStore } from "../../src/store/onboardingStore";
+
+const ITEMS_PER_PAGE = 5;
+
+interface ActiveChip {
+  key: keyof AppliedFilters;
+  label: string;
+}
+
+function buildActiveChips(filters: AppliedFilters | null): ActiveChip[] {
+  if (!filters) return [];
+  const chips: ActiveChip[] = [];
+
+  if (filters.ageRange) {
+    chips.push({
+      key: "ageRange",
+      label: `Age: ${filters.ageRange[0]}–${filters.ageRange[1]}`,
+    });
+  }
+  if (filters.heightRange) {
+    chips.push({
+      key: "heightRange",
+      label: `Height: ${formatHeightDots(filters.heightRange[0])}–${formatHeightDots(filters.heightRange[1])}`,
+    });
+  }
+  if (filters.diet) chips.push({ key: "diet", label: filters.diet });
+  if (filters.maritalStatus) {
+    chips.push({ key: "maritalStatus", label: filters.maritalStatus });
+  }
+  if (filters.subCaste) chips.push({ key: "subCaste", label: filters.subCaste });
+  if (filters.manglik) {
+    chips.push({ key: "manglik", label: `Manglik: ${filters.manglik}` });
+  }
+  if (filters.country) chips.push({ key: "country", label: filters.country });
+  if (filters.state) chips.push({ key: "state", label: filters.state });
+  if (filters.city) chips.push({ key: "city", label: filters.city });
+  if (filters.education) {
+    chips.push({ key: "education", label: filters.education });
+  }
+  if (filters.earning) chips.push({ key: "earning", label: filters.earning });
+
+  return chips;
+}
+
+export default function HomeScreen() {
+  const fullName = useOnboardingStore((state) => state.basicInfo.fullName);
+
+  const profiles = useMatchStore((state) => state.profiles);
+  const savedIds = useMatchStore((state) => state.savedIds);
+  const appliedFilters = useMatchStore((state) => state.appliedFilters);
+  const preferencesSet = useMatchStore((state) => state.preferencesSet);
+  const isPaidMember = useMatchStore((state) => state.isPaidMember);
+  const notifications = useMatchStore((state) => state.notifications);
+
+  const toggleSaved = useMatchStore((state) => state.toggleSaved);
+  const setAppliedFilters = useMatchStore((state) => state.setAppliedFilters);
+  const clearFilterKey = useMatchStore((state) => state.clearFilterKey);
+
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const firstName = fullName.trim().split(/\s+/)[0] || "Prathamesh";
+  const hasUnread = notifications.some((n) => n.isUnread);
+  const chips = useMemo(() => buildActiveChips(appliedFilters), [appliedFilters]);
+  const isFiltered = chips.length > 0;
+
+  const filteredProfiles = useMemo(
+    () => filterProfiles(profiles, appliedFilters),
+    [profiles, appliedFilters]
+  );
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredProfiles.length / ITEMS_PER_PAGE)
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [appliedFilters]);
+
+  const pageProfiles = useMemo(() => {
+    const start = (currentPage - 1) * ITEMS_PER_PAGE;
+    return filteredProfiles.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredProfiles, currentPage]);
+
+  const pageNumbers = useMemo(() => {
+    const pages: number[] = [];
+    for (let i = 1; i <= totalPages; i += 1) {
+      pages.push(i);
+    }
+    return pages;
+  }, [totalPages]);
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={["top"]}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Top Greeting & Actions */}
+        <View style={styles.headerRow}>
+          <View>
+            <Text style={styles.greeting}>Hello {firstName},</Text>
+            <Text style={styles.heading}>Discover</Text>
+          </View>
+
+          <View style={styles.actionsRow}>
+            <Pressable
+              onPress={() => router.push("/filters")}
+              accessibilityRole="button"
+              accessibilityLabel="Open filters"
+              style={({ pressed }) => [
+                styles.iconSquareBtn,
+                isFiltered && styles.iconSquareBtnActive,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons
+                name="options-outline"
+                size={20}
+                color={isFiltered ? "#FFFFFF" : COLORS.textPrimary}
+              />
+            </Pressable>
+
+            <Pressable
+              onPress={() => router.push("/(tabs)/notifications")}
+              accessibilityRole="button"
+              accessibilityLabel="Open notifications"
+              style={({ pressed }) => [
+                styles.iconSquareBtn,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons
+                name="notifications-outline"
+                size={20}
+                color={COLORS.textPrimary}
+              />
+              {hasUnread ? <View style={styles.unreadDot} /> : null}
+            </Pressable>
+          </View>
+        </View>
+
+        {/* 11. Home: Set Partner Preferences banner (hidden once saved or filtered) */}
+        {!preferencesSet && !isFiltered ? (
+          <Pressable
+            onPress={() => router.push("/preferences")}
+            accessibilityRole="button"
+            style={({ pressed }) => [
+              styles.prefBanner,
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.prefIconBox}>
+              <Ionicons name="heart-outline" size={18} color="#FFFFFF" />
+            </View>
+            <Text style={styles.prefText}>Set Partner Preferences</Text>
+            <Ionicons name="chevron-forward" size={18} color={COLORS.accent} />
+          </Pressable>
+        ) : null}
+
+        {/* 11.3 After Filter: Active chips + Clear + match count */}
+        {isFiltered ? (
+          <View style={styles.filterSummaryWrap}>
+            <View style={styles.chipsRowWrap}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipsScroll}
+              >
+                {chips.map((chip) => (
+                  <Pressable
+                    key={chip.key}
+                    onPress={() => clearFilterKey(chip.key)}
+                    style={styles.activeChip}
+                  >
+                    <Text style={styles.activeChipText}>{chip.label}</Text>
+                    <Ionicons
+                      name="close"
+                      size={13}
+                      color={COLORS.pillText}
+                    />
+                  </Pressable>
+                ))}
+              </ScrollView>
+
+              <Pressable
+                onPress={() => setAppliedFilters(null)}
+                hitSlop={8}
+                style={styles.clearBtn}
+              >
+                <Text style={styles.clearBtnText}>Clear</Text>
+              </Pressable>
+            </View>
+
+            <Text style={styles.matchCount}>
+              {filteredProfiles.length}{" "}
+              {filteredProfiles.length === 1 ? "profile matches" : "profiles match"}{" "}
+              your filters
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Match cards feed */}
+        {pageProfiles.length > 0 ? (
+          <View style={styles.cardsList}>
+            {pageProfiles.map((profile) => (
+              <MatchCard
+                key={profile.id}
+                profile={profile}
+                isSaved={savedIds.includes(profile.id)}
+                isPaidMember={isPaidMember}
+                onToggleSave={toggleSaved}
+                onUpgradePress={() => router.push("/plans")}
+                onCardPress={(item) =>
+                  router.push({
+                    pathname: "/view-profile",
+                    params: { profileId: item.id },
+                  })
+                }
+              />
+            ))}
+          </View>
+        ) : (
+          <View style={styles.emptyCard}>
+            <Ionicons
+              name="search-outline"
+              size={34}
+              color={COLORS.accent}
+            />
+            <Text style={styles.emptyTitle}>No profiles match</Text>
+            <Text style={styles.emptySubtitle}>
+              Try widening your age, height, or location filters.
+            </Text>
+            <Pressable
+              onPress={() => setAppliedFilters(null)}
+              style={styles.emptyBtn}
+            >
+              <Text style={styles.emptyBtnText}>Clear Filters</Text>
+            </Pressable>
+          </View>
+        )}
+
+        {/* Pagination bar */}
+        {filteredProfiles.length > 0 ? (
+          <View style={styles.paginationRow}>
+            <Pressable
+              disabled={currentPage === 1}
+              onPress={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              hitSlop={8}
+              style={styles.pageArrow}
+            >
+              <Ionicons
+                name="chevron-back"
+                size={16}
+                color={
+                  currentPage === 1 ? COLORS.placeholder : COLORS.textPrimary
+                }
+              />
+            </Pressable>
+
+            {pageNumbers.map((num) => {
+              const active = num === currentPage;
+              return (
+                <Pressable
+                  key={num}
+                  onPress={() => setCurrentPage(num)}
+                  style={[styles.pageNumBtn, active && styles.pageNumBtnActive]}
+                >
+                  <Text
+                    style={[
+                      styles.pageNumText,
+                      active && styles.pageNumTextActive,
+                    ]}
+                  >
+                    {num}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            <Pressable
+              disabled={currentPage === totalPages}
+              onPress={() =>
+                setCurrentPage((p) => Math.min(totalPages, p + 1))
+              }
+              hitSlop={8}
+              style={styles.pageArrow}
+            >
+              <Ionicons
+                name="chevron-forward"
+                size={16}
+                color={
+                  currentPage === totalPages
+                    ? COLORS.placeholder
+                    : COLORS.textPrimary
+                }
+              />
+            </Pressable>
+          </View>
+        ) : null}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  scrollContent: {
+    paddingHorizontal: SPACING.md,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.lg,
+    gap: 14,
+  },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  greeting: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginBottom: 1,
+  },
+  heading: {
+    fontSize: 26,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+    letterSpacing: -0.4,
+  },
+  actionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  iconSquareBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  iconSquareBtnActive: {
+    backgroundColor: COLORS.accent,
+    borderColor: COLORS.accent,
+  },
+  unreadDot: {
+    position: "absolute",
+    top: 8,
+    right: 9,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: COLORS.accent,
+  },
+  prefBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.noticeBg,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    gap: 12,
+  },
+  prefIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    backgroundColor: COLORS.accent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  prefText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.textPrimary,
+  },
+  filterSummaryWrap: {
+    gap: 8,
+  },
+  chipsRowWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  chipsScroll: {
+    gap: 8,
+    paddingRight: 4,
+  },
+  activeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.pillBg,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+  },
+  activeChipText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.pillText,
+  },
+  clearBtn: {
+    paddingVertical: 4,
+  },
+  clearBtnText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.accent,
+  },
+  matchCount: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  cardsList: {
+    gap: 14,
+  },
+  emptyCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingVertical: 40,
+    paddingHorizontal: SPACING.lg,
+    alignItems: "center",
+    gap: 8,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+  },
+  emptyBtn: {
+    marginTop: 8,
+    backgroundColor: COLORS.accent,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: RADIUS.sm,
+  },
+  emptyBtnText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#FFFFFF",
+  },
+  paginationRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    marginTop: 4,
+  },
+  pageArrow: {
+    width: 28,
+    height: 28,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pageNumBtn: {
+    minWidth: 30,
+    height: 30,
+    borderRadius: 6,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
+  },
+  pageNumBtnActive: {
+    backgroundColor: COLORS.accent,
+  },
+  pageNumText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.textPrimary,
+  },
+  pageNumTextActive: {
+    color: "#FFFFFF",
+  },
+  pressed: {
+    opacity: 0.8,
+  },
+});
