@@ -16,7 +16,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import Svg, { Path } from "react-native-svg";
+import {
+  DEFAULT_COUNTRY_CONFIG,
+  getCountryConfig,
+} from "../src/constants/locations";
 import { COLORS, RADIUS, SPACING } from "../src/constants/theme";
+import {
+  formatShortLocation,
+  useProfile,
+} from "../src/context/ProfileContext";
 import {
   type MatchProfile,
   type ProfileExpectations,
@@ -65,7 +73,6 @@ function SwastikaIcon({
 }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      {/* Traditional clockwise Hindu swastika */}
       <Path
         d="M12 4V20M4 12H20M12 4H20M20 12V20M12 20H4M4 12V4"
         stroke={color}
@@ -87,7 +94,6 @@ function buildScallopPath(
   const count = lobes * 2;
   const pts: Array<{ x: number; y: number }> = [];
   for (let i = 0; i < count; i += 1) {
-    // Start at -90 deg so a peak sits straight at 12 o'clock
     const angle = (i * Math.PI) / lobes - Math.PI / 2;
     const r = i % 2 === 0 ? outerR : innerR;
     pts.push({
@@ -179,11 +185,15 @@ function buildPhotoSlides(profile: MatchProfile): Array<string | null> {
   return [null, null, null];
 }
 
-function buildBirthLine(profile: MatchProfile): string {
+function buildBirthLine(
+  profile: MatchProfile,
+  locationOverride?: string
+): string {
   const parts: string[] = [];
   if (profile.dobLabel) parts.push(profile.dobLabel);
   if (profile.birthTime) parts.push(profile.birthTime);
-  parts.push(profile.city);
+  const locationText = locationOverride?.trim() || profile.city;
+  if (locationText) parts.push(locationText);
   return parts.join("  •  ");
 }
 
@@ -198,6 +208,8 @@ export default function ViewProfileScreen() {
     requestId?: string;
     from?: string;
   }>();
+
+  const { address } = useProfile();
 
   const profiles = useMatchStore((state) => state.profiles);
   const savedIds = useMatchStore((state) => state.savedIds);
@@ -228,8 +240,24 @@ export default function ViewProfileScreen() {
     [profiles, profileId]
   );
 
+  const isOwnProfile =
+    params.from === "my-profile" || params.from === "profile";
   const isSaved = profile ? savedIds.includes(profile.id) : false;
   const openedFromAccepted = params.from === "request-detail";
+
+  const locationConfig = useMemo(
+    () => getCountryConfig(address.country) ?? DEFAULT_COUNTRY_CONFIG,
+    [address.country]
+  );
+  const shortLocation = useMemo(() => formatShortLocation(address), [address]);
+  const hasAnyAddress = Boolean(
+    address.country ||
+      address.state ||
+      address.city ||
+      address.landmark ||
+      address.houseNo ||
+      address.postalCode
+  );
 
   const isRequestSent = profile
     ? requests.some(
@@ -242,7 +270,9 @@ export default function ViewProfileScreen() {
     [profile]
   );
 
-  const isLocked = Boolean(profile?.photoLocked && !isPaidMember);
+  const isLocked = Boolean(
+    !isOwnProfile && profile?.photoLocked && !isPaidMember
+  );
   const heroHeight = Math.min(Math.round(width * 1.05), 420);
 
   const handleBack = () => {
@@ -251,6 +281,10 @@ export default function ViewProfileScreen() {
     } else {
       router.replace("/(tabs)/home");
     }
+  };
+
+  const handleOpenEditAddress = () => {
+    router.push({ pathname: "/address", params: { from: "profile" } });
   };
 
   const handlePhotoScroll = (
@@ -279,8 +313,13 @@ export default function ViewProfileScreen() {
     setConfirmVisible(false);
   };
 
-  const handleSendConnect = () => {
+  const handlePrimaryAction = () => {
     if (!profile) return;
+
+    if (isOwnProfile) {
+      handleOpenEditAddress();
+      return;
+    }
 
     if (openedFromAccepted) {
       handleBack();
@@ -484,6 +523,70 @@ export default function ViewProfileScreen() {
     },
   ];
 
+  const addressRows: Array<{
+    key: string;
+    label: string;
+    value: string;
+    icon: ReactNode;
+  }> = [
+    {
+      key: "country",
+      label: "Country",
+      value: address.country || "Not added",
+      icon: (
+        <Ionicons name="globe-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "state",
+      label: locationConfig.stateLabel,
+      value: address.state || "Not added",
+      icon: (
+        <Ionicons name="map-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "city",
+      label: locationConfig.cityLabel,
+      value: address.city || "Not added",
+      icon: (
+        <Ionicons
+          name="business-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "landmark",
+      label: "Landmark",
+      value: address.landmark || "Not added",
+      icon: (
+        <Ionicons
+          name="navigate-outline"
+          size={16}
+          color={COLORS.textPrimary}
+        />
+      ),
+    },
+    {
+      key: "houseNo",
+      label: locationConfig.houseLabel,
+      value: address.houseNo || "Not added",
+      icon: (
+        <Ionicons name="home-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+    {
+      key: "postalCode",
+      label: locationConfig.postalLabel,
+      value: address.postalCode || "Not added",
+      icon: (
+        <Ionicons name="mail-outline" size={16} color={COLORS.textPrimary} />
+      ),
+    },
+  ];
+
   const familyRows: Array<{
     key: string;
     label: string;
@@ -672,15 +775,19 @@ export default function ViewProfileScreen() {
     },
   ];
 
-  const ctaLabel = openedFromAccepted
-    ? "View Contact Details"
-    : isRequestSent
-      ? "Connect Request Sent"
-      : "Send Connect Request";
+  const isCtaDisabled = !isOwnProfile && !openedFromAccepted && isRequestSent;
+  const ctaLabel = isOwnProfile
+    ? hasAnyAddress
+      ? "Edit Address"
+      : "Add Address"
+    : openedFromAccepted
+      ? "View Contact Details"
+      : isRequestSent
+        ? "Connect Request Sent"
+        : "Send Connect Request";
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
-      {/* Top Action Header */}
       <View style={styles.topBar}>
         <Pressable
           onPress={handleBack}
@@ -702,22 +809,24 @@ export default function ViewProfileScreen() {
             </View>
           ) : null}
 
-          <Pressable
-            onPress={() => toggleSaved(profile.id)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={isSaved ? "Remove bookmark" : "Save profile"}
-            style={({ pressed }) => [
-              styles.topIconCircle,
-              pressed && styles.pressed,
-            ]}
-          >
-            <BookmarkIcon
-              size={17}
-              color={isSaved ? COLORS.accent : COLORS.textPrimary}
-              filled={isSaved}
-            />
-          </Pressable>
+          {!isOwnProfile ? (
+            <Pressable
+              onPress={() => toggleSaved(profile.id)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={isSaved ? "Remove bookmark" : "Save profile"}
+              style={({ pressed }) => [
+                styles.topIconCircle,
+                pressed && styles.pressed,
+              ]}
+            >
+              <BookmarkIcon
+                size={17}
+                color={isSaved ? COLORS.accent : COLORS.textPrimary}
+                filled={isSaved}
+              />
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
@@ -725,7 +834,6 @@ export default function ViewProfileScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Full-Width Photo Carousel */}
         <View style={[styles.heroContainer, { height: heroHeight }]}>
           {isLocked ? (
             <View style={[styles.lockedHero, { width, height: heroHeight }]}>
@@ -784,7 +892,6 @@ export default function ViewProfileScreen() {
                 ))}
               </ScrollView>
 
-              {/* Carousel Dots */}
               {photoSlides.length > 1 ? (
                 <View style={styles.dotsRow}>
                   {photoSlides.map((_, index) => {
@@ -806,7 +913,6 @@ export default function ViewProfileScreen() {
         </View>
 
         <View style={styles.body}>
-          {/* Summary Card */}
           <View style={styles.summaryCard}>
             <View style={styles.metaTopRow}>
               <Text numberOfLines={1} style={styles.managedText}>
@@ -819,10 +925,14 @@ export default function ViewProfileScreen() {
               {profile.name}, {profile.age}
             </Text>
 
-            <Text style={styles.birthLine}>{buildBirthLine(profile)}</Text>
+            <Text style={styles.birthLine}>
+              {buildBirthLine(
+                profile,
+                isOwnProfile && shortLocation ? shortLocation : undefined
+              )}
+            </Text>
           </View>
 
-          {/* Segmented Pill Tabs */}
           <View style={styles.tabBarCard} accessibilityRole="tablist">
             {TABS.map((tab) => {
               const active = activeTab === tab.key;
@@ -851,7 +961,6 @@ export default function ViewProfileScreen() {
             })}
           </View>
 
-          {/* About Tab */}
           {activeTab === "about" ? (
             <>
               <View style={styles.sectionCard}>
@@ -876,23 +985,60 @@ export default function ViewProfileScreen() {
                 </View>
               </View>
 
-              <Pressable
-                onPress={handleCheckGunaMilan}
-                accessibilityRole="button"
-                accessibilityLabel="Check Guna Milan"
-                style={({ pressed }) => [
-                  styles.gunaBtn,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <SwastikaIcon size={17} color={COLORS.gunaText} />
-                <Text style={styles.gunaBtnText}>Check Guna Milan</Text>
-                <SwastikaIcon size={17} color={COLORS.gunaText} />
-              </Pressable>
+              {isOwnProfile ? (
+                <View style={styles.sectionCard}>
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={styles.sectionTitle}>Address</Text>
+                    <Pressable
+                      onPress={handleOpenEditAddress}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Edit Address"
+                      style={({ pressed }) => [
+                        styles.editActionBtn,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Ionicons
+                        name="create-outline"
+                        size={14}
+                        color={COLORS.accent}
+                      />
+                      <Text style={styles.editActionText}>
+                        {hasAnyAddress ? "Edit" : "Add"}
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.detailsList}>
+                    {addressRows.map((row) => (
+                      <DetailRow
+                        key={row.key}
+                        icon={row.icon}
+                        label={row.label}
+                        value={row.value}
+                      />
+                    ))}
+                  </View>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={handleCheckGunaMilan}
+                  accessibilityRole="button"
+                  accessibilityLabel="Check Guna Milan"
+                  style={({ pressed }) => [
+                    styles.gunaBtn,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <SwastikaIcon size={17} color={COLORS.gunaText} />
+                  <Text style={styles.gunaBtnText}>Check Guna Milan</Text>
+                  <SwastikaIcon size={17} color={COLORS.gunaText} />
+                </Pressable>
+              )}
             </>
           ) : null}
 
-          {/* Family Tab */}
           {activeTab === "family" ? (
             <View style={styles.sectionCard}>
               <Text style={styles.sectionTitle}>Family Background</Text>
@@ -909,7 +1055,6 @@ export default function ViewProfileScreen() {
             </View>
           ) : null}
 
-          {/* Preferences Tab */}
           {activeTab === "preferences" ? (
             <View style={styles.sectionCard}>
               <Text style={styles.sectionTitle}>Expectations</Text>
@@ -928,24 +1073,22 @@ export default function ViewProfileScreen() {
         </View>
       </ScrollView>
 
-      {/* Bottom Sticky Action Footer */}
       <View style={styles.footer}>
         <Pressable
-          onPress={handleSendConnect}
-          disabled={!openedFromAccepted && isRequestSent}
+          onPress={handlePrimaryAction}
+          disabled={isCtaDisabled}
           accessibilityRole="button"
           accessibilityLabel={ctaLabel}
           style={({ pressed }) => [
             styles.ctaBtn,
-            !openedFromAccepted && isRequestSent && styles.ctaBtnSent,
-            pressed && !isRequestSent && styles.pressed,
+            isCtaDisabled && styles.ctaBtnSent,
+            pressed && !isCtaDisabled && styles.pressed,
           ]}
         >
           <Text style={styles.ctaBtnText}>{ctaLabel}</Text>
         </Pressable>
       </View>
 
-      {/* Confirmation Modal */}
       <Modal
         visible={confirmVisible}
         transparent
@@ -1169,10 +1312,30 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
   },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
   sectionTitle: {
     fontSize: 15,
     fontWeight: "700",
     color: COLORS.textPrimary,
+  },
+  editActionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.full,
+    backgroundColor: COLORS.iconBoxBg,
+  },
+  editActionText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.accent,
   },
   bioText: {
     fontSize: 13,
