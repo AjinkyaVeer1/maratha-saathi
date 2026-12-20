@@ -13,8 +13,7 @@ import { COLORS, SPACING } from "../src/constants/theme";
 
 const ENGLISH_HOLD_MS = 1200;
 const MARATHI_HOLD_MS = 1000;
-const NEXT_ROUTE = "/(auth)/select-profile" as const;
-
+const NEXT_ROUTE = "/(auth)/welcome" as const;
 export default function IndexScreen() {
   const { width } = useWindowDimensions();
   const logoWidth = Math.min(Math.round(width * 0.72), 280);
