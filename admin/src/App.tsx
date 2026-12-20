@@ -1,8 +1,11 @@
 import { type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { MembersProvider } from "./context/MembersContext";
 import { Dashboard } from "./pages/Dashboard";
 import { LoginPage } from "./pages/LoginPage";
+import { MemberDetail } from "./pages/MemberDetail";
+import { Users } from "./pages/Users";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const token = localStorage.getItem("ms_admin_token");
@@ -18,32 +21,35 @@ function BlankSection() {
 
 export function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<Navigate to="/login" replace />} />
-        <Route path="/login" element={<LoginPage />} />
+    <MembersProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<Navigate to="/login" replace />} />
+          <Route path="/login" element={<LoginPage />} />
 
-        <Route
-          element={
-            <RequireAuth>
-              <Layout />
-            </RequireAuth>
-          }
-        >
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/members" element={<BlankSection />} />
-          <Route path="/verification" element={<BlankSection />} />
-          <Route path="/live-activity" element={<BlankSection />} />
-          <Route path="/subscriptions" element={<BlankSection />} />
-          <Route path="/payments" element={<BlankSection />} />
-          <Route path="/reports" element={<BlankSection />} />
-          <Route path="/teams" element={<BlankSection />} />
-          <Route path="/master-data" element={<BlankSection />} />
-          <Route path="/notifications" element={<BlankSection />} />
-        </Route>
+          <Route
+            element={
+              <RequireAuth>
+                <Layout />
+              </RequireAuth>
+            }
+          >
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/members" element={<Users />} />
+            <Route path="/members/:memberId" element={<MemberDetail />} />
+            <Route path="/verification" element={<BlankSection />} />
+            <Route path="/live-activity" element={<BlankSection />} />
+            <Route path="/subscriptions" element={<BlankSection />} />
+            <Route path="/payments" element={<BlankSection />} />
+            <Route path="/reports" element={<BlankSection />} />
+            <Route path="/teams" element={<BlankSection />} />
+            <Route path="/master-data" element={<BlankSection />} />
+            <Route path="/notifications" element={<BlankSection />} />
+          </Route>
 
-        <Route path="*" element={<Navigate to="/login" replace />} />
-      </Routes>
-    </BrowserRouter>
+          <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </MembersProvider>
   );
 }

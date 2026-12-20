@@ -20,6 +20,9 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "android": {
+      "package": "com.ajinkyav21.marathasaathi"
     }
   }
 }

@@ -18,7 +18,7 @@ import {
   Home,
   IndianRupee,
   Mail,
-  Map,
+  Map as MapIcon,
   MapPin,
   Phone,
   Smile,
@@ -135,7 +135,8 @@ function EditProfileModal({
     const parsedAge = Number.parseInt(age, 10);
     onSave({
       name: name.trim() || member.name,
-      age: Number.isFinite(parsedAge) && parsedAge >= 18 ? parsedAge : member.age,
+      age:
+        Number.isFinite(parsedAge) && parsedAge >= 18 ? parsedAge : member.age,
       city: city.trim() || member.city,
       mobile: mobile.trim() || member.personal.mobile,
       email: email.trim() || member.personal.email,
@@ -443,7 +444,6 @@ export function MemberDetail() {
         <span>All Members</span>
       </button>
 
-      {/* Summary Header Card */}
       <div className="ms-profile-hero-card">
         <div className="ms-profile-hero-left">
           <div className="ms-hero-avatar">
@@ -501,7 +501,6 @@ export function MemberDetail() {
         </div>
       </div>
 
-      {/* Horizontal Underline Tabs */}
       <div className="ms-tabs-bar" role="tablist" aria-label="Member sections">
         {DETAIL_TABS.map((tab) => (
           <button
@@ -517,7 +516,6 @@ export function MemberDetail() {
         ))}
       </div>
 
-      {/* 2.1 Personal Details */}
       {activeTab === "personal" ? (
         <>
           <div className="ms-section-card">
@@ -624,7 +622,6 @@ export function MemberDetail() {
         </>
       ) : null}
 
-      {/* 2.2 Address */}
       {activeTab === "address" ? (
         <div className="ms-section-card">
           <h3 className="ms-section-title">Address</h3>
@@ -636,10 +633,10 @@ export function MemberDetail() {
                 value={member.address.country}
               />
               <InfoRow
-                  icon={}
-                  label="State"
-                  value={member.address.state}
-                />
+                icon={<MapIcon size={15} />}
+                label="State"
+                value={member.address.state}
+              />
               <InfoRow
                 icon={<Building2 size={15} />}
                 label="City"
@@ -668,7 +665,6 @@ export function MemberDetail() {
         </div>
       ) : null}
 
-      {/* 2.3 Family */}
       {activeTab === "family" ? (
         <div className="ms-section-card">
           <h3 className="ms-section-title">Family</h3>
@@ -730,7 +726,6 @@ export function MemberDetail() {
         </div>
       ) : null}
 
-      {/* 2.4 Education & Profession */}
       {activeTab === "education" ? (
         <div className="ms-section-card">
           <h3 className="ms-section-title">Education & Profession</h3>
@@ -759,7 +754,6 @@ export function MemberDetail() {
         </div>
       ) : null}
 
-      {/* 2.5 Photos */}
       {activeTab === "photos" ? (
         <div className="ms-section-card">
           <h3 className="ms-section-title">Photos</h3>
@@ -804,7 +798,6 @@ export function MemberDetail() {
         </div>
       ) : null}
 
-      {/* 2.6 Partner Preferences */}
       {activeTab === "preferences" ? (
         <div className="ms-section-card">
           <h3 className="ms-section-title">Expectations</h3>
@@ -871,7 +864,6 @@ export function MemberDetail() {
         </div>
       ) : null}
 
-      {/* 2.7 Subscription */}
       {activeTab === "subscription" ? (
         <DataTable
           columns={subscriptionColumns}
@@ -881,7 +873,6 @@ export function MemberDetail() {
         />
       ) : null}
 
-      {/* 2.8 Requests */}
       {activeTab === "requests" ? (
         <div>
           <div className="ms-req-pills" role="tablist" aria-label="Request type">
@@ -919,12 +910,11 @@ export function MemberDetail() {
         </div>
       ) : null}
 
-      {/* Placeholder tabs until 2.9 and 2.10 designs are shared */}
       {activeTab === "reports" ? (
         <div className="ms-section-card">
           <h3 className="ms-section-title">Reports</h3>
           <p className="ms-about-copy">
-            Ready for the Reports tab layout (`2.9`).
+            Ready for the Reports tab layout (2.9).
           </p>
         </div>
       ) : null}
@@ -933,12 +923,11 @@ export function MemberDetail() {
         <div className="ms-section-card">
           <h3 className="ms-section-title">Activity Log</h3>
           <p className="ms-about-copy">
-            Ready for the Activity Log tab layout (`2.10`).
+            Ready for the Activity Log tab layout (2.10).
           </p>
         </div>
       ) : null}
 
-      {/* Send Message Modal */}
       {messageOpen ? (
         <div
           className="ms-modal-backdrop"
@@ -995,7 +984,6 @@ export function MemberDetail() {
         </div>
       ) : null}
 
-      {/* Suspend / Unsuspend Confirmation Modal */}
       {suspendOpen ? (
         <div
           className="ms-modal-backdrop"
@@ -1057,7 +1045,6 @@ export function MemberDetail() {
         </div>
       ) : null}
 
-      {/* Edit Profile Modal */}
       {editOpen ? (
         <EditProfileModal
           member={member}
