@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { MembersProvider } from "./context/MembersContext";
 import { Dashboard } from "./pages/Dashboard";
+import { LiveActivity } from "./pages/LiveActivity";
 import { LoginPage } from "./pages/LoginPage";
 import { MemberDetail } from "./pages/MemberDetail";
 import { Users } from "./pages/Users";
@@ -43,7 +44,7 @@ export function App() {
               path="/verification/:memberId"
               element={<VerificationQueue />}
             />
-            <Route path="/live-activity" element={<BlankSection />} />
+            <Route path="/live-activity" element={<LiveActivity />} />
             <Route path="/subscriptions" element={<BlankSection />} />
             <Route path="/payments" element={<BlankSection />} />
             <Route path="/reports" element={<BlankSection />} />

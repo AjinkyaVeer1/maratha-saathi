@@ -1,0 +1,110 @@
+.la-wrap {
+  width: 100%;
+  color: #1f1916;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.la-card {
+  background: #ffffff;
+  border: 1px solid #eee7e1;
+  border-radius: 14px;
+  padding: 24px 26px;
+}
+
+.la-list {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.la-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.la-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+
+.la-dot-orange {
+  background: #ff6b1a;
+}
+
+.la-dot-red {
+  background: #ef4444;
+}
+
+.la-dot-yellow {
+  background: #eab308;
+}
+
+.la-dot-green {
+  background: #22c55e;
+}
+
+.la-content {
+  min-width: 0;
+  flex: 1;
+}
+
+.la-title {
+  margin: 0 0 3px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: #1b1613;
+}
+
+.la-actor-link {
+  display: inline;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.la-actor-link:hover:not(:disabled) strong {
+  color: #ff6b1a;
+  text-decoration: underline;
+}
+
+.la-actor-link:disabled {
+  cursor: default;
+}
+
+.la-id {
+  font-weight: 400;
+  color: #5f5650;
+}
+
+.la-time {
+  margin: 0;
+  font-size: 11.5px;
+  color: #7d736c;
+}
+
+.la-empty {
+  margin: 0;
+  font-size: 13px;
+  color: #7d736c;
+  text-align: center;
+  padding: 28px 0;
+}
+
+@media (max-width: 640px) {
+  .la-card {
+    padding: 18px 16px;
+  }
+
+  .la-list {
+    gap: 18px;
+  }
+}
