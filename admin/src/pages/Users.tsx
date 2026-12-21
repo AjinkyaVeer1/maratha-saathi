@@ -12,6 +12,7 @@ import {
   SUB_CASTE_OPTIONS,
 } from "../data/membersMock";
 import type { MemberFilters, MemberRecord } from "../types/member";
+import "../styles/members.css";
 
 const EMPTY_FILTERS: MemberFilters = {
   gender: "",

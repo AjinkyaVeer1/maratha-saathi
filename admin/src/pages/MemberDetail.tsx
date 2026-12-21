@@ -1,45 +1,37 @@
-import { type FormEvent, type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import {
-  ArrowUpDown,
-  Briefcase,
-  Building2,
-  Calendar,
-  ChevronLeft,
-  Clock,
-  CornerUpRight,
-  Droplets,
-  Flame,
-  Gauge,
-  Glasses,
-  Globe,
-  GraduationCap,
-  Heart,
-  Home,
-  IndianRupee,
-  Mail,
-  Map as MapIcon,
-  MapPin,
-  Phone,
-  Smile,
-  User,
-  Users,
-  Utensils,
-  X,
-} from "lucide-react";
-import { DataTable, type TableColumn } from "../components/DataTable";
-import {
-  type MemberProfileUpdate,
-  useMembers,
-} from "../context/MembersContext";
+import { useMembers } from "../context/MembersContext";
 import type {
+  MemberPhotoItem,
   MemberRecord,
   MemberRequestItem,
-  MemberSubscriptionRecord,
+  PlanType,
   RequestCategory,
+  VerificationStatus,
 } from "../types/member";
+import "./MemberDetail.css";
 
-type DetailTabKey =
+type ReportPriority = "High" | "Medium" | "Low";
+type ReportStatus = "In Process" | "Pending" | "Solved" | "Closed";
+type ActivityTone = "orange" | "red" | "yellow" | "green";
+
+interface MemberReportRecord {
+  id: string;
+  ticket: string;
+  issue: string;
+  description: string;
+  priority: ReportPriority;
+  status: ReportStatus;
+}
+
+interface MemberActivityItem {
+  id: string;
+  title: string;
+  timestamp: string;
+  tone: ActivityTone;
+}
+
+type MainTabKey =
   | "personal"
   | "address"
   | "family"
@@ -51,7 +43,7 @@ type DetailTabKey =
   | "reports"
   | "activity";
 
-const DETAIL_TABS: ReadonlyArray<{ key: DetailTabKey; label: string }> = [
+const MAIN_TABS: ReadonlyArray<{ key: MainTabKey; label: string }> = [
   { key: "personal", label: "Personal Details" },
   { key: "address", label: "Address" },
   { key: "family", label: "Family" },
@@ -64,408 +56,706 @@ const DETAIL_TABS: ReadonlyArray<{ key: DetailTabKey; label: string }> = [
   { key: "activity", label: "Activity Log" },
 ];
 
-const REQUEST_CATEGORIES: ReadonlyArray<RequestCategory> = [
-  "Accepted",
-  "Received",
-  "Sent",
-  "Declined",
+const REQUEST_SUBTABS: ReadonlyArray<{
+  key: RequestCategory;
+  label: string;
+  dateCol: string;
+}> = [
+  { key: "Accepted", label: "Accepted", dateCol: "Accepted" },
+  { key: "Received", label: "Received", dateCol: "Received" },
+  { key: "Sent", label: "Sent", dateCol: "Sent" },
+  { key: "Declined", label: "Declined", dateCol: "Declined" },
 ];
 
-const REQUEST_PAGE_SIZE = 6;
+const REPORT_STATUS_OPTIONS: readonly ReportStatus[] = [
+  "In Process",
+  "Pending",
+  "Solved",
+  "Closed",
+];
+
+const ROWS_PER_PAGE = 6;
+
+function Icon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+const ICONS = {
+  chevronLeft: (
+    <Icon>
+      <path d="M15 18l-6-6 6-6" />
+    </Icon>
+  ),
+  chevronRight: (
+    <Icon>
+      <path d="M9 18l6-6-6-6" />
+    </Icon>
+  ),
+  close: (
+    <Icon>
+      <path d="M18 6L6 18M6 6l12 12" />
+    </Icon>
+  ),
+  phone: (
+    <Icon>
+      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.9.34 1.78.65 2.62a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.84.31 1.72.53 2.62.65A2 2 0 0 1 22 16.92z" />
+    </Icon>
+  ),
+  mail: (
+    <Icon>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="M22 7l-10 6L2 7" />
+    </Icon>
+  ),
+  calendar: (
+    <Icon>
+      <rect x="3" y="4" width="18" height="18" rx="2" />
+      <path d="M16 2v4M8 2v4M3 10h18" />
+    </Icon>
+  ),
+  clock: (
+    <Icon>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </Icon>
+  ),
+  pin: (
+    <Icon>
+      <path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11z" />
+      <circle cx="12" cy="10" r="2.5" />
+    </Icon>
+  ),
+  users: (
+    <Icon>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="3.5" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a3.5 3.5 0 0 1 0 6.75" />
+    </Icon>
+  ),
+  user: (
+    <Icon>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </Icon>
+  ),
+  heart: (
+    <Icon>
+      <path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z" />
+    </Icon>
+  ),
+  drop: (
+    <Icon>
+      <path d="M12 2.5S6 9.5 6 14a6 6 0 0 0 12 0c0-4.5-6-11.5-6-11.5z" />
+    </Icon>
+  ),
+  smile: (
+    <Icon>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8.5 14.5s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8M9 9.5h.01M15 9.5h.01" />
+    </Icon>
+  ),
+  ruler: (
+    <Icon>
+      <path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4" />
+    </Icon>
+  ),
+  scale: (
+    <Icon>
+      <rect x="4" y="4" width="16" height="16" rx="3" />
+      <path d="M8 10a4 4 0 0 1 8 0M12 10l1.8-2" />
+    </Icon>
+  ),
+  flame: (
+    <Icon>
+      <path d="M12 3s5 4.2 5 9a5 5 0 0 1-10 0c0-2.6 1.5-4.7 2.5-5.7 0 2 1.2 2.8 1.2 2.8S12 6.8 12 3z" />
+    </Icon>
+  ),
+  accessibility: (
+    <Icon>
+      <circle cx="12" cy="5" r="2" />
+      <path d="M5 9h14M12 9v5M9 21l3-7 3 7" />
+    </Icon>
+  ),
+  utensils: (
+    <Icon>
+      <path d="M5 3v7a3 3 0 0 0 6 0V3M8 3v18M18 3v18M15 8a3 3 0 0 1 3-5" />
+    </Icon>
+  ),
+  glasses: (
+    <Icon>
+      <circle cx="6.5" cy="14" r="3.5" />
+      <circle cx="17.5" cy="14" r="3.5" />
+      <path d="M10 14h4M3 13l1.5-5M21 13l-1.5-5" />
+    </Icon>
+  ),
+  globe: (
+    <Icon>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+    </Icon>
+  ),
+  building: (
+    <Icon>
+      <rect x="4" y="3" width="16" height="18" rx="1.5" />
+      <path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3" />
+    </Icon>
+  ),
+  landmark: (
+    <Icon>
+      <path d="M12 3l9 9-9 9-9-9 9-9z" />
+      <path d="M12 9v6M9 12h6" />
+    </Icon>
+  ),
+  map: (
+    <Icon>
+      <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zM9 4v14M15 6v14" />
+    </Icon>
+  ),
+  home: (
+    <Icon>
+      <path d="M3 11l9-8 9 8M5 10v10h14V10" />
+    </Icon>
+  ),
+  rupee: (
+    <Icon>
+      <path d="M7 5h10M7 9h10M10 5a4 4 0 0 1 0 8H7l7 6" />
+    </Icon>
+  ),
+  network: (
+    <Icon>
+      <circle cx="12" cy="5" r="2.2" />
+      <circle cx="6" cy="18" r="2.2" />
+      <circle cx="18" cy="18" r="2.2" />
+      <path d="M12 7.2V12M12 12l-5 4M12 12l5 4" />
+    </Icon>
+  ),
+  gradCap: (
+    <Icon>
+      <path d="M2 10l10-5 10 5-10 5-10-5z" />
+      <path d="M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5" />
+    </Icon>
+  ),
+  briefcase: (
+    <Icon>
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18" />
+    </Icon>
+  ),
+  imagePlaceholder: (
+    <svg
+      width={40}
+      height={40}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20a7 7 0 0 1 14 0" />
+    </svg>
+  ),
+};
+
+interface InfoItemProps {
+  icon: ReactNode;
+  label: string;
+  value: string;
+}
+
+function InfoItem({ icon, label, value }: InfoItemProps) {
+  return (
+    <div className="md-info-item">
+      <div className="md-info-icon">{icon}</div>
+      <div className="md-info-text">
+        <span className="md-info-label">{label}</span>
+        <span className="md-info-value">{value || "Not specified"}</span>
+      </div>
+    </div>
+  );
+}
 
 function getInitials(name: string): string {
   return name
     .trim()
     .split(/\s+/)
     .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? "")
+    .map((part) => part[0]?.toUpperCase() ?? "")
     .join("");
 }
 
-function planBadgeClass(plan: "Gold" | "Silver" | "Free"): string {
-  if (plan === "Gold") return "ms-badge ms-badge-gold";
-  if (plan === "Silver") return "ms-badge ms-badge-silver";
-  return "ms-badge ms-badge-free";
+function getPlanBadgeClass(plan: PlanType): string {
+  if (plan === "Gold") return "md-badge md-badge-gold";
+  if (plan === "Silver") return "md-badge md-badge-silver";
+  return "md-badge md-badge-free";
 }
 
-function InfoRow({
-  icon,
-  label,
-  value,
-}: {
-  icon: ReactNode;
+function getVerificationBadge(status: VerificationStatus): {
   label: string;
-  value: string;
-}) {
-  return (
-    <div className="ms-info-item">
-      <div className="ms-info-icon">{icon}</div>
-      <div className="ms-info-text">
-        <span className="ms-info-label">{label}</span>
-        <span className="ms-info-value">{value}</span>
-      </div>
-    </div>
-  );
+  className: string;
+} {
+  if (status === "Verified") {
+    return { label: "ID Verified", className: "md-badge md-badge-green" };
+  }
+  if (status === "Pending") {
+    return { label: "ID Pending", className: "md-badge md-badge-amber" };
+  }
+  return { label: "Not Submitted", className: "md-badge md-badge-red" };
 }
 
-function EditProfileModal({
-  member,
-  onClose,
-  onSave,
-}: {
-  member: MemberRecord;
-  onClose: () => void;
-  onSave: (updates: MemberProfileUpdate) => void;
-}) {
-  const [name, setName] = useState(member.name);
-  const [age, setAge] = useState(String(member.age));
-  const [city, setCity] = useState(member.city);
-  const [mobile, setMobile] = useState(member.personal.mobile);
-  const [email, setEmail] = useState(member.personal.email);
-  const [education, setEducation] = useState(
-    member.educationProfession.education
-  );
-  const [profession, setProfession] = useState(
-    member.educationProfession.profession
-  );
-  const [about, setAbout] = useState(member.about);
+function getPriorityBadgeClass(priority: ReportPriority): string {
+  if (priority === "High") return "md-badge md-badge-red";
+  if (priority === "Medium") return "md-badge md-badge-amber";
+  return "md-badge md-badge-blue";
+}
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const parsedAge = Number.parseInt(age, 10);
-    onSave({
-      name: name.trim() || member.name,
-      age:
-        Number.isFinite(parsedAge) && parsedAge >= 18 ? parsedAge : member.age,
-      city: city.trim() || member.city,
-      mobile: mobile.trim() || member.personal.mobile,
-      email: email.trim() || member.personal.email,
-      education: education.trim() || member.educationProfession.education,
-      profession: profession.trim() || member.educationProfession.profession,
-      about: about.trim() || member.about,
+function getReportStatusBadgeClass(status: ReportStatus): string {
+  if (status === "Solved") return "md-badge md-badge-green";
+  if (status === "In Process") return "md-badge md-badge-amber";
+  if (status === "Closed") return "md-badge md-badge-silver";
+  return "md-badge md-badge-gray";
+}
+
+function formatNowLabel(): string {
+  const now = new Date();
+  const time = now.toLocaleTimeString("en-IN", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+  return `Today, ${time}`;
+}
+
+function buildPagination(
+  current: number,
+  total: number
+): Array<number | "..."> {
+  if (total <= 6) {
+    return Array.from({ length: total }, (_, idx) => idx + 1);
+  }
+  if (current <= 3) {
+    return [1, 2, 3, 4, "...", total];
+  }
+  if (current >= total - 2) {
+    return [1, "...", total - 3, total - 2, total - 1, total];
+  }
+  return [1, "...", current - 1, current, current + 1, "...", total];
+}
+
+function buildDefaultReports(): MemberReportRecord[] {
+  return [
+    {
+      id: "rep-1",
+      ticket: "2568",
+      issue: "Fake or Misleading Profile",
+      description:
+        "I found the profile called Pooja Bhosale, ID - MS160926 is a fake profile please take necessary action against it.",
+      priority: "High",
+      status: "In Process",
+    },
+    {
+      id: "rep-2",
+      ticket: "2569",
+      issue: "Fake or Misleading Profile",
+      description:
+        "I found the profile called Pooja Bhosale, ID - MS160926 is a fake profile please take necessary action against it.",
+      priority: "Medium",
+      status: "Solved",
+    },
+    {
+      id: "rep-3",
+      ticket: "2570",
+      issue: "Incorrect Contact Information",
+      description:
+        "The contact number listed on the profile appears unreachable when attempting to connect via family.",
+      priority: "Low",
+      status: "Solved",
+    },
+  ];
+}
+
+function buildInitialActivity(member: MemberRecord): MemberActivityItem[] {
+  const items: MemberActivityItem[] = [];
+  const firstSent = member.requests.find((req) => req.category === "Sent");
+  const firstAccepted = member.requests.find(
+    (req) => req.category === "Accepted"
+  );
+
+  if (firstSent) {
+    items.push({
+      id: "act-sent",
+      title: `Sent request to ${firstSent.name}`,
+      timestamp: firstSent.dateLabel,
+      tone: "orange",
     });
-  };
+  }
 
-  return (
-    <div
-      className="ms-modal-backdrop"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Edit Member Profile"
-    >
-      <div className="ms-modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="ms-modal-header">
-          <h3 className="ms-modal-title">Edit Profile — {member.id}</h3>
-          <button
-            type="button"
-            className="ms-modal-close"
-            onClick={onClose}
-            aria-label="Close"
-          >
-            <X size={15} />
-          </button>
-        </div>
+  if (member.verificationStatus === "Verified") {
+    items.push({
+      id: "act-ver",
+      title: "ID verification approved by admin",
+      timestamp: member.joined,
+      tone: "red",
+    });
+  }
 
-        <form onSubmit={handleSubmit}>
-          <div className="ms-modal-body">
-            <div className="ms-form-row-2">
-              <div>
-                <label className="ms-field-label" htmlFor="edit-name">
-                  Full Name
-                </label>
-                <input
-                  id="edit-name"
-                  className="ms-field-input"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="ms-field-label" htmlFor="edit-age">
-                  Age
-                </label>
-                <input
-                  id="edit-age"
-                  type="number"
-                  min={18}
-                  max={80}
-                  className="ms-field-input"
-                  value={age}
-                  onChange={(e) => setAge(e.target.value)}
-                />
-              </div>
-            </div>
+  if (member.plan !== "Free") {
+    items.push({
+      id: "act-plan",
+      title: `Upgraded to ${member.plan}`,
+      timestamp: member.subscriptions[0]?.started ?? member.joined,
+      tone: "yellow",
+    });
+  }
 
-            <div className="ms-form-row-2">
-              <div>
-                <label className="ms-field-label" htmlFor="edit-city">
-                  City
-                </label>
-                <input
-                  id="edit-city"
-                  className="ms-field-input"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="ms-field-label" htmlFor="edit-mobile">
-                  Mobile
-                </label>
-                <input
-                  id="edit-mobile"
-                  className="ms-field-input"
-                  value={mobile}
-                  onChange={(e) => setMobile(e.target.value)}
-                />
-              </div>
-            </div>
+  if (firstAccepted) {
+    items.push({
+      id: "act-acc",
+      title: `${firstAccepted.name} accepted request`,
+      timestamp: firstAccepted.dateLabel,
+      tone: "green",
+    });
+  }
 
-            <div>
-              <label className="ms-field-label" htmlFor="edit-email">
-                Email
-              </label>
-              <input
-                id="edit-email"
-                type="email"
-                className="ms-field-input"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </div>
+  items.push({
+    id: "act-joined",
+    title: "Joined Maratha Saathi",
+    timestamp: member.joined,
+    tone: "green",
+  });
 
-            <div className="ms-form-row-2">
-              <div>
-                <label className="ms-field-label" htmlFor="edit-edu">
-                  Education
-                </label>
-                <input
-                  id="edit-edu"
-                  className="ms-field-input"
-                  value={education}
-                  onChange={(e) => setEducation(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="ms-field-label" htmlFor="edit-prof">
-                  Profession
-                </label>
-                <input
-                  id="edit-prof"
-                  className="ms-field-input"
-                  value={profession}
-                  onChange={(e) => setProfession(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="ms-field-label" htmlFor="edit-about">
-                About
-              </label>
-              <textarea
-                id="edit-about"
-                className="ms-field-textarea"
-                value={about}
-                onChange={(e) => setAbout(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="ms-modal-footer">
-            <button
-              type="button"
-              className="ms-btn-outline"
-              onClick={onClose}
-            >
-              Cancel
-            </button>
-            <button type="submit" className="ms-btn-orange">
-              Save Changes
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
+  return items;
 }
 
-export function MemberDetail() {
+interface MemberDetailViewProps {
+  member: MemberRecord;
+  allMembers: MemberRecord[];
+}
+
+function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
   const navigate = useNavigate();
-  const { memberId } = useParams<{ memberId: string }>();
   const {
-    members,
     toggleMemberSuspension,
     togglePhotoVisibility,
     updateMemberProfile,
   } = useMembers();
 
-  const [activeTab, setActiveTab] = useState<DetailTabKey>("personal");
+  const [activeTab, setActiveTab] = useState<MainTabKey>("personal");
   const [requestTab, setRequestTab] = useState<RequestCategory>("Accepted");
   const [requestPage, setRequestPage] = useState(1);
+  const [reportPage, setReportPage] = useState(1);
 
-  const [messageOpen, setMessageOpen] = useState(false);
-  const [messageText, setMessageText] = useState("");
-  const [editOpen, setEditOpen] = useState(false);
-  const [suspendOpen, setSuspendOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const member = useMemo(
-    () => members.find((item) => item.id === memberId) ?? members[0],
-    [members, memberId]
+  // Local mock state until backend endpoints for reports/activity are connected
+  const [reports, setReports] = useState<MemberReportRecord[]>(() =>
+    buildDefaultReports()
+  );
+  const [activityLog, setActivityLog] = useState<MemberActivityItem[]>(() =>
+    buildInitialActivity(member)
   );
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 2600);
+  const [selectedReport, setSelectedReport] =
+    useState<MemberReportRecord | null>(null);
+  const [draftReportStatus, setDraftReportStatus] =
+    useState<ReportStatus>("In Process");
+  const [selectedMatch, setSelectedMatch] =
+    useState<MemberRequestItem | null>(null);
+
+  const [messageModalOpen, setMessageModalOpen] = useState(false);
+  const [messageText, setMessageText] = useState("");
+  const [suspendModalOpen, setSuspendModalOpen] = useState(false);
+  const [suspendReason, setSuspendReason] = useState("");
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editForm, setEditForm] = useState({
+    name: member.name,
+    age: String(member.age),
+    city: member.city,
+    mobile: member.personal.mobile,
+    email: member.personal.email,
+    education: member.educationProfession.education,
+    profession: member.educationProfession.profession,
+    about: member.about,
+  });
+
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const verificationBadge = getVerificationBadge(member.verificationStatus);
+
+  const filteredRequests = useMemo(
+    () => member.requests.filter((req) => req.category === requestTab),
+    [member.requests, requestTab]
+  );
+
+  const requestTotalPages = Math.max(
+    1,
+    Math.ceil(filteredRequests.length / ROWS_PER_PAGE)
+  );
+  const pagedRequests = useMemo(() => {
+    const start = (requestPage - 1) * ROWS_PER_PAGE;
+    return filteredRequests.slice(start, start + ROWS_PER_PAGE);
+  }, [filteredRequests, requestPage]);
+
+  const reportTotalPages = Math.max(
+    1,
+    Math.ceil(reports.length / ROWS_PER_PAGE)
+  );
+  const pagedReports = useMemo(() => {
+    const start = (reportPage - 1) * ROWS_PER_PAGE;
+    return reports.slice(start, start + ROWS_PER_PAGE);
+  }, [reports, reportPage]);
+
+  const pushActivity = (title: string, tone: ActivityTone) => {
+    setActivityLog((prev) => [
+      { id: `act-${Date.now()}`, title, timestamp: formatNowLabel(), tone },
+      ...prev,
+    ]);
   };
 
-  if (!member) {
+  const handleTogglePhoto = (photo: MemberPhotoItem) => {
+    const nextVisible = !photo.visible;
+    togglePhotoVisibility(member.id, photo.id);
+    pushActivity(
+      nextVisible
+        ? `${photo.label} visibility turned on by admin`
+        : `${photo.label} visibility restricted by admin`,
+      nextVisible ? "green" : "orange"
+    );
+    setToast(
+      nextVisible ? "Photo visibility turned on" : "Photo visibility restricted"
+    );
+  };
+
+  const handleOpenReport = (report: MemberReportRecord) => {
+    setSelectedReport(report);
+    setDraftReportStatus(report.status);
+  };
+
+  const handleSaveReportStatus = () => {
+    if (!selectedReport) return;
+    setReports((prev) =>
+      prev.map((rep) =>
+        rep.id === selectedReport.id
+          ? { ...rep, status: draftReportStatus }
+          : rep
+      )
+    );
+    pushActivity(
+      `Ticket #${selectedReport.ticket} updated to ${draftReportStatus}`,
+      draftReportStatus === "Solved" ? "green" : "yellow"
+    );
+    setSelectedReport(null);
+    setToast(`Ticket #${selectedReport.ticket} saved as ${draftReportStatus}`);
+  };
+
+  const handleSendMessage = () => {
+    if (!messageText.trim()) return;
+    pushActivity(`Admin sent message to ${member.name}`, "orange");
+    setMessageText("");
+    setMessageModalOpen(false);
+    setToast(`Message sent to ${member.name}`);
+  };
+
+  const handleConfirmSuspend = () => {
+    const isSuspending = member.accountStatus === "Active";
+    toggleMemberSuspension(member.id);
+    pushActivity(
+      isSuspending
+        ? `Account suspended by admin${suspendReason.trim() ? `: ${suspendReason.trim()}` : ""}`
+        : "Account reactivated by admin",
+      isSuspending ? "red" : "green"
+    );
+    setSuspendReason("");
+    setSuspendModalOpen(false);
+    setToast(
+      isSuspending
+        ? `${member.name} has been suspended`
+        : `${member.name} has been reactivated`
+    );
+  };
+
+  const handleOpenEdit = () => {
+    setEditForm({
+      name: member.name,
+      age: String(member.age),
+      city: member.city,
+      mobile: member.personal.mobile,
+      email: member.personal.email,
+      education: member.educationProfession.education,
+      profession: member.educationProfession.profession,
+      about: member.about,
+    });
+    setEditModalOpen(true);
+  };
+
+  const handleSaveEdit = () => {
+    const parsedAge = Number.parseInt(editForm.age, 10);
+    updateMemberProfile(member.id, {
+      name: editForm.name.trim() || member.name,
+      age: Number.isFinite(parsedAge) && parsedAge > 0 ? parsedAge : member.age,
+      city: editForm.city.trim() || member.city,
+      mobile: editForm.mobile.trim(),
+      email: editForm.email.trim(),
+      education: editForm.education.trim(),
+      profession: editForm.profession.trim(),
+      about: editForm.about.trim(),
+    });
+    pushActivity("Profile details updated by admin", "yellow");
+    setEditModalOpen(false);
+    setToast("Member profile updated");
+  };
+
+  const handleViewRequestProfile = (req: MemberRequestItem) => {
+    const lookupId = req.targetMemberId ?? req.userId;
+    const match = allMembers.find((item) => item.id === lookupId);
+    if (match) {
+      navigate(`/members/${match.id}`);
+    } else {
+      setSelectedMatch(req);
+    }
+  };
+
+  const requestDateCol =
+    REQUEST_SUBTABS.find((tab) => tab.key === requestTab)?.dateCol ?? "Date";
+
+  const reqStartIndex =
+    filteredRequests.length === 0 ? 0 : (requestPage - 1) * ROWS_PER_PAGE + 1;
+  const reqEndIndex = Math.min(
+    requestPage * ROWS_PER_PAGE,
+    filteredRequests.length
+  );
+
+  const repStartIndex =
+    reports.length === 0 ? 0 : (reportPage - 1) * ROWS_PER_PAGE + 1;
+  const repEndIndex = Math.min(reportPage * ROWS_PER_PAGE, reports.length);
+
+  if (selectedReport) {
     return (
-      <div className="ms-detail-page">
+      <div className="md-wrap">
         <button
           type="button"
-          className="ms-back-link"
-          onClick={() => navigate("/members")}
+          className="md-back-btn"
+          onClick={() => setSelectedReport(null)}
         >
-          <ChevronLeft size={18} />
-          <span>All Members</span>
+          {ICONS.chevronLeft}
+          <span>Profile</span>
         </button>
-        <div className="ms-section-card">Member not found.</div>
+
+        <div className="md-card md-report-detail">
+          <div className="md-readonly-box bold">{selectedReport.issue}</div>
+
+          <div className="md-priority-row">
+            <span>Priority:</span>
+            <span className={getPriorityBadgeClass(selectedReport.priority)}>
+              {selectedReport.priority}
+            </span>
+          </div>
+
+          <div className="md-readonly-box tall">
+            {selectedReport.description}
+          </div>
+
+          <select
+            className="md-select"
+            value={draftReportStatus}
+            onChange={(e) =>
+              setDraftReportStatus(e.target.value as ReportStatus)
+            }
+            aria-label="Select Status"
+          >
+            {REPORT_STATUS_OPTIONS.map((status) => (
+              <option key={status} value={status}>
+                {status}
+              </option>
+            ))}
+          </select>
+
+          <div className="md-detail-actions">
+            <button
+              type="button"
+              className="md-btn md-btn-muted"
+              onClick={() => setSelectedReport(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="md-btn md-btn-primary"
+              onClick={handleSaveReportStatus}
+            >
+              Save
+            </button>
+          </div>
+        </div>
+
+        {toast ? <div className="md-toast">{toast}</div> : null}
       </div>
     );
   }
 
-  const filteredRequests = member.requests.filter(
-    (req) => req.category === requestTab
-  );
-  const pagedRequests = filteredRequests.slice(
-    (requestPage - 1) * REQUEST_PAGE_SIZE,
-    requestPage * REQUEST_PAGE_SIZE
-  );
-
-  const subscriptionColumns: ReadonlyArray<
-    TableColumn<MemberSubscriptionRecord>
-  > = [
-    {
-      key: "plan",
-      header: "Plan",
-      render: (row) => (
-        <span className={planBadgeClass(row.plan)}>{row.plan}</span>
-      ),
-    },
-    { key: "amount", header: "Amount", render: (row) => row.amount },
-    { key: "method", header: "Method", render: (row) => row.method },
-    {
-      key: "upiReference",
-      header: "UPI Reference",
-      render: (row) => row.upiReference,
-    },
-    { key: "started", header: "Started", render: (row) => row.started },
-    { key: "ends", header: "Ends", render: (row) => row.ends },
-    {
-      key: "status",
-      header: "Status",
-      render: (row) => (
-        <span
-          className={`ms-badge ${row.status === "Active" ? "ms-badge-green" : "ms-badge-red"}`}
-        >
-          {row.status}
-        </span>
-      ),
-    },
-  ];
-
-  const requestColumns: ReadonlyArray<TableColumn<MemberRequestItem>> = [
-    { key: "userId", header: "User ID", render: (row) => row.userId },
-    { key: "name", header: "Name", render: (row) => row.name },
-    { key: "age", header: "Age", render: (row) => row.age },
-    { key: "managedBy", header: "Managed By", render: (row) => row.managedBy },
-    { key: "subCaste", header: "Sub Caste", render: (row) => row.subCaste },
-    { key: "dateLabel", header: requestTab, render: (row) => row.dateLabel },
-    {
-      key: "plan",
-      header: "Plan",
-      render: (row) => (
-        <span className={planBadgeClass(row.plan)}>{row.plan}</span>
-      ),
-    },
-    {
-      key: "view",
-      header: "View",
-      render: (row) => (
-        <button
-          type="button"
-          className="ms-btn-view"
-          onClick={() => {
-            const target = row.targetMemberId ?? row.userId;
-            if (members.some((m) => m.id === target)) {
-              navigate(`/members/${target}`);
-              setActiveTab("personal");
-            } else {
-              showToast(`Preview profile ${row.userId} not in mock dataset.`);
-            }
-          }}
-        >
-          View
-        </button>
-      ),
-    },
-  ];
-
-  const verificationLabel =
-    member.verificationStatus === "Verified"
-      ? "ID Verified"
-      : member.verificationStatus === "Pending"
-        ? "ID Pending"
-        : "Not Submitted";
-  const verificationBadge =
-    member.verificationStatus === "Verified"
-      ? "ms-badge ms-badge-green"
-      : member.verificationStatus === "Pending"
-        ? "ms-badge ms-badge-amber"
-        : "ms-badge ms-badge-red";
-
-  const shortProfession = member.educationProfession.profession.includes(",")
-    ? member.educationProfession.profession.split(",").slice(-1)[0].trim()
-    : member.educationProfession.profession;
-
   return (
-    <div className="ms-detail-page">
+    <div className="md-wrap">
       <button
         type="button"
-        className="ms-back-link"
+        className="md-back-btn"
         onClick={() => navigate("/members")}
       >
-        <ChevronLeft size={18} />
+        {ICONS.chevronLeft}
         <span>All Members</span>
       </button>
 
-      <div className="ms-profile-hero-card">
-        <div className="ms-profile-hero-left">
-          <div className="ms-hero-avatar">
-            {member.avatarUrl ? (
-              <img src={member.avatarUrl} alt={member.name} />
-            ) : (
-              getInitials(member.name)
-            )}
-          </div>
+      <div className="md-card md-header-card">
+        <div className="md-header-left">
+          {member.avatarUrl ? (
+            <img
+              src={member.avatarUrl}
+              alt={member.name}
+              className="md-avatar"
+            />
+          ) : (
+            <div className="md-avatar-fallback">{getInitials(member.name)}</div>
+          )}
 
-          <div className="ms-hero-info">
-            <h2 className="ms-hero-name">{member.name}</h2>
-            <div className="ms-hero-meta">
-              {member.id} &nbsp;•&nbsp; {member.age} &nbsp;•&nbsp; {member.city}{" "}
-              &nbsp;•&nbsp; {shortProfession} &nbsp;•&nbsp; Managed by{" "}
+          <div className="md-header-info">
+            <h2 className="md-name">{member.name}</h2>
+            <p className="md-meta">
+              {member.id} &bull; {member.age} &bull; {member.city} &bull;{" "}
+              {member.educationProfession.profession} &bull; Managed by{" "}
               {member.managedBy}
-            </div>
-            <div className="ms-hero-badges">
-              <span className={verificationBadge}>{verificationLabel}</span>
-              <span className={planBadgeClass(member.plan)}>{member.plan}</span>
+            </p>
+            <div className="md-badges">
+              <span className={verificationBadge.className}>
+                {verificationBadge.label}
+              </span>
+              <span className={getPlanBadgeClass(member.plan)}>
+                {member.plan}
+              </span>
               <span
-                className={`ms-badge ${member.accountStatus === "Active" ? "ms-badge-green" : "ms-badge-red"}`}
+                className={
+                  member.accountStatus === "Active"
+                    ? "md-badge md-badge-green"
+                    : "md-badge md-badge-red"
+                }
               >
                 {member.accountStatus}
               </span>
@@ -473,43 +763,43 @@ export function MemberDetail() {
           </div>
         </div>
 
-        <div className="ms-hero-actions">
+        <div className="md-header-actions">
           <button
             type="button"
-            className="ms-btn-outline"
-            onClick={() => {
-              setMessageText("");
-              setMessageOpen(true);
-            }}
+            className="md-btn md-btn-outline"
+            onClick={() => setMessageModalOpen(true)}
           >
             Send Message
           </button>
           <button
             type="button"
-            className="ms-btn-suspend"
-            onClick={() => setSuspendOpen(true)}
+            className="md-btn md-btn-plum"
+            onClick={() => setSuspendModalOpen(true)}
           >
-            {member.accountStatus === "Active" ? "Suspend" : "Unsuspend"}
+            {member.accountStatus === "Active" ? "Suspend" : "Activate"}
           </button>
           <button
             type="button"
-            className="ms-btn-orange"
-            onClick={() => setEditOpen(true)}
+            className="md-btn md-btn-primary"
+            onClick={handleOpenEdit}
           >
             Edit Profile
           </button>
         </div>
       </div>
 
-      <div className="ms-tabs-bar" role="tablist" aria-label="Member sections">
-        {DETAIL_TABS.map((tab) => (
+      <div className="md-tabs-bar" role="tablist" aria-label="Member sections">
+        {MAIN_TABS.map((tab) => (
           <button
             key={tab.key}
             type="button"
             role="tab"
             aria-selected={activeTab === tab.key}
-            className={`ms-tab-btn${activeTab === tab.key ? " ms-tab-btn-active" : ""}`}
-            onClick={() => setActiveTab(tab.key)}
+            className={`md-tab-btn${activeTab === tab.key ? " active" : ""}`}
+            onClick={() => {
+              setActiveTab(tab.key);
+              setSelectedReport(null);
+            }}
           >
             {tab.label}
           </button>
@@ -517,146 +807,145 @@ export function MemberDetail() {
       </div>
 
       {activeTab === "personal" ? (
-        <>
-          <div className="ms-section-card">
-            <h3 className="ms-section-title">About</h3>
-            <p className="ms-about-copy">{member.about}</p>
+        <div className="md-stack">
+          <div className="md-card">
+            <h3 className="md-section-title">About</h3>
+            <p className="md-about-text">{member.about || "Not specified"}</p>
           </div>
 
-          <div className="ms-section-card">
-            <h3 className="ms-section-title">Details</h3>
-            <div className="ms-grid-4">
-              <div className="ms-info-col">
-                <InfoRow
-                  icon={<Phone size={15} />}
+          <div className="md-card">
+            <h3 className="md-section-title">Details</h3>
+            <div className="md-grid-4">
+              <div className="md-col">
+                <InfoItem
+                  icon={ICONS.phone}
                   label="Mobile"
                   value={member.personal.mobile}
                 />
-                <InfoRow
-                  icon={<Mail size={15} />}
+                <InfoItem
+                  icon={ICONS.mail}
                   label="Email"
                   value={member.personal.email}
                 />
-                <InfoRow
-                  icon={<Calendar size={15} />}
+                <InfoItem
+                  icon={ICONS.calendar}
                   label="Date of Birth"
                   value={member.personal.dob}
                 />
-                <InfoRow
-                  icon={<Clock size={15} />}
+                <InfoItem
+                  icon={ICONS.clock}
                   label="Time of Birth"
                   value={member.personal.timeOfBirth}
                 />
               </div>
 
-              <div className="ms-info-col">
-                <InfoRow
-                  icon={<MapPin size={15} />}
+              <div className="md-col">
+                <InfoItem
+                  icon={ICONS.pin}
                   label="Place of Birth"
                   value={member.personal.placeOfBirth}
                 />
-                <InfoRow
-                  icon={<Users size={15} />}
-                  label="Sub Caste"
+                <InfoItem
+                  icon={ICONS.users}
+                  label="Sub-Caste"
                   value={member.subCaste}
                 />
-                <InfoRow
-                  icon={<User size={15} />}
+                <InfoItem
+                  icon={ICONS.user}
                   label="Gender"
                   value={member.gender}
                 />
-                <InfoRow
-                  icon={<Heart size={15} />}
+                <InfoItem
+                  icon={ICONS.heart}
                   label="Marital Status"
                   value={member.personal.maritalStatus}
                 />
               </div>
 
-              <div className="ms-info-col">
-                <InfoRow
-                  icon={<Droplets size={15} />}
+              <div className="md-col">
+                <InfoItem
+                  icon={ICONS.drop}
                   label="Blood Group"
                   value={member.personal.bloodGroup}
                 />
-                <InfoRow
-                  icon={<Smile size={15} />}
+                <InfoItem
+                  icon={ICONS.smile}
                   label="Complexion"
                   value={member.personal.complexion}
                 />
-                <InfoRow
-                  icon={<ArrowUpDown size={15} />}
+                <InfoItem
+                  icon={ICONS.ruler}
                   label="Height"
                   value={member.personal.height}
                 />
-                <InfoRow
-                  icon={<Gauge size={15} />}
+                <InfoItem
+                  icon={ICONS.scale}
                   label="Weight"
                   value={member.personal.weight}
                 />
               </div>
 
-              <div className="ms-info-col">
-                <InfoRow
-                  icon={<Flame size={15} />}
+              <div className="md-col">
+                <InfoItem
+                  icon={ICONS.flame}
                   label="Manglik"
                   value={member.personal.manglik}
                 />
-                <InfoRow
-                  icon={<User size={15} />}
+                <InfoItem
+                  icon={ICONS.accessibility}
                   label="Physical Disability"
                   value={member.personal.physicalDisability}
                 />
-                <InfoRow
-                  icon={<Utensils size={15} />}
+                <InfoItem
+                  icon={ICONS.utensils}
                   label="Diet"
                   value={member.personal.diet}
                 />
-                <InfoRow
-                  icon={<Glasses size={15} />}
+                <InfoItem
+                  icon={ICONS.glasses}
                   label="Spectacles"
                   value={member.personal.spectacles}
                 />
               </div>
             </div>
           </div>
-        </>
+        </div>
       ) : null}
 
       {activeTab === "address" ? (
-        <div className="ms-section-card">
-          <h3 className="ms-section-title">Address</h3>
-          <div className="ms-grid-2">
-            <div className="ms-info-col">
-              <InfoRow
-                icon={<Globe size={15} />}
+        <div className="md-card">
+          <h3 className="md-section-title">Address</h3>
+          <div className="md-grid-2">
+            <div className="md-col">
+              <InfoItem
+                icon={ICONS.globe}
                 label="Country"
                 value={member.address.country}
               />
-              <InfoRow
-                icon={<MapIcon size={15} />}
+              <InfoItem
+                icon={ICONS.globe}
                 label="State"
                 value={member.address.state}
               />
-              <InfoRow
-                icon={<Building2 size={15} />}
+              <InfoItem
+                icon={ICONS.building}
                 label="City"
                 value={member.address.city}
               />
-              <InfoRow
-                icon={<CornerUpRight size={15} />}
+              <InfoItem
+                icon={ICONS.landmark}
                 label="Landmark"
                 value={member.address.landmark}
               />
             </div>
-
-            <div className="ms-info-col">
-              <InfoRow
-                icon={<Home size={15} />}
+            <div className="md-col">
+              <InfoItem
+                icon={ICONS.home}
                 label="House/Flat no"
                 value={member.address.houseFlatNo}
               />
-              <InfoRow
-                icon={<MapPin size={15} />}
+              <InfoItem
+                icon={ICONS.map}
                 label="PINCODE"
                 value={member.address.pincode}
               />
@@ -666,58 +955,56 @@ export function MemberDetail() {
       ) : null}
 
       {activeTab === "family" ? (
-        <div className="ms-section-card">
-          <h3 className="ms-section-title">Family</h3>
-          <div className="ms-grid-3">
-            <div className="ms-info-col">
-              <InfoRow
-                icon={<User size={15} />}
+        <div className="md-card">
+          <h3 className="md-section-title">Family</h3>
+          <div className="md-grid-3">
+            <div className="md-col">
+              <InfoItem
+                icon={ICONS.user}
                 label="Father's Name"
                 value={member.family.fatherName}
               />
-              <InfoRow
-                icon={<User size={15} />}
+              <InfoItem
+                icon={ICONS.user}
                 label="Mother's Name"
                 value={member.family.motherName}
               />
-              <InfoRow
-                icon={<Phone size={15} />}
+              <InfoItem
+                icon={ICONS.phone}
                 label="Father's/Mother's Mobile No."
                 value={member.family.parentMobile}
               />
             </div>
-
-            <div className="ms-info-col">
-              <InfoRow
-                icon={<Users size={15} />}
+            <div className="md-col">
+              <InfoItem
+                icon={ICONS.users}
                 label="Brother"
                 value={member.family.brothers}
               />
-              <InfoRow
-                icon={<Users size={15} />}
+              <InfoItem
+                icon={ICONS.users}
                 label="Sister"
                 value={member.family.sisters}
               />
-              <InfoRow
-                icon={<MapPin size={15} />}
+              <InfoItem
+                icon={ICONS.pin}
                 label="Family Native Region"
                 value={member.family.nativeRegion}
               />
             </div>
-
-            <div className="ms-info-col">
-              <InfoRow
-                icon={<MapPin size={15} />}
+            <div className="md-col">
+              <InfoItem
+                icon={ICONS.pin}
                 label="Family Native Village/Town"
                 value={member.family.nativeVillage}
               />
-              <InfoRow
-                icon={<IndianRupee size={15} />}
+              <InfoItem
+                icon={ICONS.rupee}
                 label="Family Wealth"
                 value={member.family.wealth}
               />
-              <InfoRow
-                icon={<Users size={15} />}
+              <InfoItem
+                icon={ICONS.network}
                 label="Family Relatives"
                 value={member.family.relatives}
               />
@@ -727,26 +1014,26 @@ export function MemberDetail() {
       ) : null}
 
       {activeTab === "education" ? (
-        <div className="ms-section-card">
-          <h3 className="ms-section-title">Education & Profession</h3>
-          <div className="ms-grid-1">
-            <InfoRow
-              icon={<GraduationCap size={15} />}
+        <div className="md-card">
+          <h3 className="md-section-title">Education &amp; Profession</h3>
+          <div className="md-col">
+            <InfoItem
+              icon={ICONS.gradCap}
               label="Education"
               value={member.educationProfession.education}
             />
-            <InfoRow
-              icon={<Briefcase size={15} />}
+            <InfoItem
+              icon={ICONS.briefcase}
               label="Profession"
               value={member.educationProfession.profession}
             />
-            <InfoRow
-              icon={<MapPin size={15} />}
+            <InfoItem
+              icon={ICONS.pin}
               label="Job Location"
               value={member.educationProfession.jobLocation}
             />
-            <InfoRow
-              icon={<IndianRupee size={15} />}
+            <InfoItem
+              icon={ICONS.rupee}
               label="Annual Income (approx.)"
               value={member.educationProfession.annualIncome}
             />
@@ -755,107 +1042,104 @@ export function MemberDetail() {
       ) : null}
 
       {activeTab === "photos" ? (
-        <div className="ms-section-card">
-          <h3 className="ms-section-title">Photos</h3>
-          <div className="ms-photos-grid">
-            {member.photos.map((photo) => (
-              <div key={photo.id} className="ms-photo-tile">
-                <div
-                  className={`ms-photo-frame${photo.visible ? "" : " ms-photo-frame-hidden"}`}
-                >
-                  {photo.url ? (
-                    <img src={photo.url} alt={photo.label} />
-                  ) : (
-                    <>
-                      <User size={48} strokeWidth={1.5} />
-                      <span style={{ fontSize: 12, fontWeight: 600 }}>
-                        {member.name} · {photo.label}
-                      </span>
-                    </>
-                  )}
-                  {!photo.visible ? (
-                    <span className="ms-photo-badge">Hidden</span>
-                  ) : null}
-                </div>
+        <div className="md-card">
+          <h3 className="md-section-title">Photos</h3>
+          {member.photos.length > 0 ? (
+            <div className="md-photos-grid">
+              {member.photos.map((photo) => (
+                <div key={photo.id} className="md-photo-card">
+                  <div className="md-photo-frame">
+                    {photo.url ? (
+                      <img
+                        src={photo.url}
+                        alt={photo.label}
+                        className={`md-photo-img${photo.visible ? "" : " restricted"}`}
+                      />
+                    ) : (
+                      <div className="md-photo-placeholder">
+                        {ICONS.imagePlaceholder}
+                        <span>{photo.label}</span>
+                      </div>
+                    )}
+                    {!photo.visible ? (
+                      <span className="md-photo-pill">Restricted</span>
+                    ) : null}
+                  </div>
 
-                <button
-                  type="button"
-                  className={`ms-photo-toggle-btn${photo.visible ? "" : " ms-photo-toggle-btn-off"}`}
-                  onClick={() => {
-                    togglePhotoVisibility(member.id, photo.id);
-                    showToast(
-                      photo.visible
-                        ? `${photo.label} visibility restricted.`
-                        : `${photo.label} visibility turned on.`
-                    );
-                  }}
-                >
-                  {photo.visible ? "Restrict Visibility" : "Turn On Visibility"}
-                </button>
-              </div>
-            ))}
-          </div>
+                  <button
+                    type="button"
+                    className={`md-photo-toggle-btn ${photo.visible ? "restrict" : "enable"}`}
+                    onClick={() => handleTogglePhoto(photo)}
+                  >
+                    {photo.visible
+                      ? "Restrict Visibility"
+                      : "Turn On Visibility"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="md-about-text">No photos uploaded yet.</p>
+          )}
         </div>
       ) : null}
 
       {activeTab === "preferences" ? (
-        <div className="ms-section-card">
-          <h3 className="ms-section-title">Expectations</h3>
-          <div className="ms-grid-3">
-            <div className="ms-info-col">
-              <InfoRow
-                icon={<User size={15} />}
+        <div className="md-card">
+          <h3 className="md-section-title">Expectations</h3>
+          <div className="md-grid-3">
+            <div className="md-col">
+              <InfoItem
+                icon={ICONS.user}
                 label="Age"
                 value={member.expectations.age}
               />
-              <InfoRow
-                icon={<ArrowUpDown size={15} />}
+              <InfoItem
+                icon={ICONS.ruler}
                 label="Height"
                 value={member.expectations.height}
               />
-              <InfoRow
-                icon={<Utensils size={15} />}
+              <InfoItem
+                icon={ICONS.utensils}
                 label="Diet"
                 value={member.expectations.diet}
               />
-              <InfoRow
-                icon={<Heart size={15} />}
+              <InfoItem
+                icon={ICONS.heart}
                 label="Marital Status"
                 value={member.expectations.maritalStatus}
               />
             </div>
-
-            <div className="ms-info-col">
-              <InfoRow
-                icon={<Users size={15} />}
+            <div className="md-col">
+              <InfoItem
+                icon={ICONS.users}
                 label="Caste"
                 value={member.expectations.caste}
               />
-              <InfoRow
-                icon={<Flame size={15} />}
+              <InfoItem
+                icon={ICONS.flame}
                 label="Manglik"
                 value={member.expectations.manglik}
               />
-              <InfoRow
-                icon={<Globe size={15} />}
+              <InfoItem
+                icon={ICONS.globe}
                 label="Preferred Country"
                 value={member.expectations.preferredCountry}
               />
-              <InfoRow
-                icon={<MapPin size={15} />}
+              <InfoItem
+                icon={ICONS.pin}
                 label="Preferred City"
                 value={member.expectations.preferredCity}
               />
             </div>
-
-            <div className="ms-info-col">
-              <InfoRow
-                icon={<GraduationCap size={15} />}
+            <div className="md-col">
+              <InfoItem
+                icon={ICONS.gradCap}
                 label="Education"
                 value={member.expectations.education}
               />
-              <InfoRow
-                icon={<IndianRupee size={15} />}
+              <InfoItem
+                icon={ICONS.rupee}
                 label="Earning"
                 value={member.expectations.earning}
               />
@@ -865,203 +1149,669 @@ export function MemberDetail() {
       ) : null}
 
       {activeTab === "subscription" ? (
-        <DataTable
-          columns={subscriptionColumns}
-          data={member.subscriptions}
-          rowKey={(row) => row.id}
-          emptyMessage="No subscription history for this member."
-        />
+        <div className="md-table-card">
+          <div className="md-table-scroll">
+            <table className="md-table">
+              <thead>
+                <tr>
+                  <th>Plan</th>
+                  <th>Amount</th>
+                  <th>Method</th>
+                  <th>UPI Reference</th>
+                  <th>Started</th>
+                  <th>Ends</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {member.subscriptions.length > 0 ? (
+                  member.subscriptions.map((sub) => (
+                    <tr key={sub.id}>
+                      <td>
+                        <span className={getPlanBadgeClass(sub.plan)}>
+                          {sub.plan}
+                        </span>
+                      </td>
+                      <td>{sub.amount}</td>
+                      <td>{sub.method}</td>
+                      <td>{sub.upiReference}</td>
+                      <td>{sub.started}</td>
+                      <td>{sub.ends}</td>
+                      <td>
+                        <span
+                          className={
+                            sub.status === "Active"
+                              ? "md-badge md-badge-green"
+                              : "md-badge md-badge-red"
+                          }
+                        >
+                          {sub.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={7} className="md-empty-row">
+                      No subscription history found.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : null}
 
       {activeTab === "requests" ? (
         <div>
-          <div className="ms-req-pills" role="tablist" aria-label="Request type">
-            {REQUEST_CATEGORIES.map((category) => {
-              const count = member.requestTotals[category];
-              const active = requestTab === category;
+          <div className="md-subtabs-row">
+            {REQUEST_SUBTABS.map((sub) => {
+              const count =
+                member.requestTotals[sub.key] ??
+                member.requests.filter((req) => req.category === sub.key)
+                  .length;
               return (
                 <button
-                  key={category}
+                  key={sub.key}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
-                  className={`ms-req-pill${active ? " ms-req-pill-active" : ""}`}
+                  className={`md-subtab-pill${requestTab === sub.key ? " active" : ""}`}
                   onClick={() => {
-                    setRequestTab(category);
+                    setRequestTab(sub.key);
                     setRequestPage(1);
                   }}
                 >
-                  {category} ({count})
+                  {sub.label} ({count})
                 </button>
               );
             })}
           </div>
 
-          <DataTable
-            columns={requestColumns}
-            data={pagedRequests}
-            rowKey={(row) => row.id}
-            emptyMessage={`No ${requestTab.toLowerCase()} requests.`}
-            page={requestPage}
-            pageSize={REQUEST_PAGE_SIZE}
-            totalItems={filteredRequests.length}
-            onPageChange={setRequestPage}
-          />
+          <div className="md-table-card">
+            <div className="md-table-scroll">
+              <table className="md-table">
+                <thead>
+                  <tr>
+                    <th>User ID</th>
+                    <th>Name</th>
+                    <th>Age</th>
+                    <th>Managed By</th>
+                    <th>Sub Caste</th>
+                    <th>{requestDateCol}</th>
+                    <th>Plan</th>
+                    <th>View</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pagedRequests.length > 0 ? (
+                    pagedRequests.map((req) => (
+                      <tr key={req.id}>
+                        <td>{req.userId}</td>
+                        <td>{req.name}</td>
+                        <td>{req.age}</td>
+                        <td>{req.managedBy}</td>
+                        <td>{req.subCaste}</td>
+                        <td>{req.dateLabel}</td>
+                        <td>
+                          <span className={getPlanBadgeClass(req.plan)}>
+                            {req.plan}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="md-btn md-btn-primary md-btn-sm"
+                            onClick={() => handleViewRequestProfile(req)}
+                          >
+                            View
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={8} className="md-empty-row">
+                        No {requestTab.toLowerCase()} requests found.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {filteredRequests.length > 0 ? (
+            <div className="md-pagination">
+              <span className="md-page-summary">
+                Showing {reqStartIndex}–{reqEndIndex} of{" "}
+                {filteredRequests.length}
+              </span>
+              <div className="md-page-controls">
+                <button
+                  type="button"
+                  className="md-page-btn"
+                  disabled={requestPage === 1}
+                  onClick={() => setRequestPage((p) => Math.max(1, p - 1))}
+                  aria-label="Previous page"
+                >
+                  {ICONS.chevronLeft}
+                </button>
+                {buildPagination(requestPage, requestTotalPages).map(
+                  (item, idx) =>
+                    item === "..." ? (
+                      <span key={`req-gap-${idx}`} className="md-page-ellipsis">
+                        ...
+                      </span>
+                    ) : (
+                      <button
+                        key={`req-page-${item}`}
+                        type="button"
+                        className={`md-page-btn${requestPage === item ? " active" : ""}`}
+                        onClick={() => setRequestPage(item)}
+                      >
+                        {item}
+                      </button>
+                    )
+                )}
+                <button
+                  type="button"
+                  className="md-page-btn"
+                  disabled={requestPage === requestTotalPages}
+                  onClick={() =>
+                    setRequestPage((p) => Math.min(requestTotalPages, p + 1))
+                  }
+                  aria-label="Next page"
+                >
+                  {ICONS.chevronRight}
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
       {activeTab === "reports" ? (
-        <div className="ms-section-card">
-          <h3 className="ms-section-title">Reports</h3>
-          <p className="ms-about-copy">
-            Ready for the Reports tab layout (2.9).
-          </p>
+        <div>
+          <div className="md-table-card">
+            <div className="md-table-scroll">
+              <table className="md-table">
+                <thead>
+                  <tr>
+                    <th>Ticket</th>
+                    <th>Issue</th>
+                    <th>Description</th>
+                    <th>Priority</th>
+                    <th>Status</th>
+                    <th>View</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pagedReports.length > 0 ? (
+                    pagedReports.map((rep) => (
+                      <tr key={rep.id}>
+                        <td>{rep.ticket}</td>
+                        <td>{rep.issue}</td>
+                        <td className="md-desc-cell" title={rep.description}>
+                          {rep.description}
+                        </td>
+                        <td>
+                          <span className={getPriorityBadgeClass(rep.priority)}>
+                            {rep.priority}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            className={getReportStatusBadgeClass(rep.status)}
+                          >
+                            {rep.status}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="md-btn md-btn-primary md-btn-sm"
+                            onClick={() => handleOpenReport(rep)}
+                          >
+                            View
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={6} className="md-empty-row">
+                        No reports raised for this member.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {reports.length > 0 ? (
+            <div className="md-pagination">
+              <span className="md-page-summary">
+                Showing {repStartIndex}–{repEndIndex} of {reports.length}
+              </span>
+              <div className="md-page-controls">
+                <button
+                  type="button"
+                  className="md-page-btn"
+                  disabled={reportPage === 1}
+                  onClick={() => setReportPage((p) => Math.max(1, p - 1))}
+                  aria-label="Previous page"
+                >
+                  {ICONS.chevronLeft}
+                </button>
+                {buildPagination(reportPage, reportTotalPages).map(
+                  (item, idx) =>
+                    item === "..." ? (
+                      <span key={`rep-gap-${idx}`} className="md-page-ellipsis">
+                        ...
+                      </span>
+                    ) : (
+                      <button
+                        key={`rep-page-${item}`}
+                        type="button"
+                        className={`md-page-btn${reportPage === item ? " active" : ""}`}
+                        onClick={() => setReportPage(item)}
+                      >
+                        {item}
+                      </button>
+                    )
+                )}
+                <button
+                  type="button"
+                  className="md-page-btn"
+                  disabled={reportPage === reportTotalPages}
+                  onClick={() =>
+                    setReportPage((p) => Math.min(reportTotalPages, p + 1))
+                  }
+                  aria-label="Next page"
+                >
+                  {ICONS.chevronRight}
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
       {activeTab === "activity" ? (
-        <div className="ms-section-card">
-          <h3 className="ms-section-title">Activity Log</h3>
-          <p className="ms-about-copy">
-            Ready for the Activity Log tab layout (2.10).
-          </p>
+        <div className="md-card">
+          <h3 className="md-section-title">Recent Activity</h3>
+          <div className="md-activity-list">
+            {activityLog.map((item) => (
+              <div key={item.id} className="md-activity-item">
+                <span className={`md-dot md-dot-${item.tone}`} />
+                <div>
+                  <p className="md-activity-title">{item.title}</p>
+                  <p className="md-activity-time">{item.timestamp}</p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       ) : null}
 
-      {messageOpen ? (
+      {selectedMatch ? (
         <div
-          className="ms-modal-backdrop"
-          onClick={() => setMessageOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Send message"
+          className="md-modal-backdrop"
+          onClick={() => setSelectedMatch(null)}
         >
-          <div className="ms-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="ms-modal-header">
-              <h3 className="ms-modal-title">Send Message to {member.name}</h3>
+          <div className="md-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="md-modal-header">
+              <h3 className="md-modal-title">{selectedMatch.name}</h3>
               <button
                 type="button"
-                className="ms-modal-close"
-                onClick={() => setMessageOpen(false)}
+                className="md-modal-close"
+                onClick={() => setSelectedMatch(null)}
                 aria-label="Close"
               >
-                <X size={15} />
+                {ICONS.close}
               </button>
             </div>
-            <div className="ms-modal-body">
-              <label className="ms-field-label" htmlFor="admin-msg-input">
-                Message
-              </label>
-              <textarea
-                id="admin-msg-input"
-                className="ms-field-textarea"
-                placeholder="Write a notification or support message..."
-                value={messageText}
-                onChange={(e) => setMessageText(e.target.value)}
-              />
+            <div className="md-modal-body">
+              <div className="md-grid-2">
+                <InfoItem
+                  icon={ICONS.user}
+                  label="User ID"
+                  value={selectedMatch.userId}
+                />
+                <InfoItem
+                  icon={ICONS.calendar}
+                  label="Age"
+                  value={`${selectedMatch.age} Years`}
+                />
+                <InfoItem
+                  icon={ICONS.users}
+                  label="Sub Caste"
+                  value={selectedMatch.subCaste}
+                />
+                <InfoItem
+                  icon={ICONS.briefcase}
+                  label="Managed By"
+                  value={selectedMatch.managedBy}
+                />
+                <InfoItem
+                  icon={ICONS.clock}
+                  label={requestDateCol}
+                  value={selectedMatch.dateLabel}
+                />
+                <InfoItem
+                  icon={ICONS.heart}
+                  label="Plan"
+                  value={selectedMatch.plan}
+                />
+              </div>
             </div>
-            <div className="ms-modal-footer">
+            <div className="md-modal-footer">
               <button
                 type="button"
-                className="ms-btn-outline"
-                onClick={() => setMessageOpen(false)}
+                className="md-btn md-btn-primary"
+                onClick={() => setSelectedMatch(null)}
               >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="ms-btn-orange"
-                disabled={!messageText.trim()}
-                onClick={() => {
-                  setMessageOpen(false);
-                  showToast(`Message queued for ${member.name}.`);
-                }}
-              >
-                Send
+                Close
               </button>
             </div>
           </div>
         </div>
       ) : null}
 
-      {suspendOpen ? (
+      {messageModalOpen ? (
         <div
-          className="ms-modal-backdrop"
-          onClick={() => setSuspendOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirm status update"
+          className="md-modal-backdrop"
+          onClick={() => setMessageModalOpen(false)}
         >
-          <div className="ms-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="ms-modal-header">
-              <h3 className="ms-modal-title">
+          <div className="md-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="md-modal-header">
+              <h3 className="md-modal-title">Send Message to {member.name}</h3>
+              <button
+                type="button"
+                className="md-modal-close"
+                onClick={() => setMessageModalOpen(false)}
+                aria-label="Close"
+              >
+                {ICONS.close}
+              </button>
+            </div>
+            <div className="md-modal-body">
+              <div className="md-field">
+                <label htmlFor="md-msg-box">Message</label>
+                <textarea
+                  id="md-msg-box"
+                  className="md-textarea"
+                  placeholder="Write an admin notification or follow-up message..."
+                  value={messageText}
+                  onChange={(e) => setMessageText(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="md-modal-footer">
+              <button
+                type="button"
+                className="md-btn md-btn-muted"
+                onClick={() => setMessageModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="md-btn md-btn-primary"
+                disabled={!messageText.trim()}
+                onClick={handleSendMessage}
+              >
+                Send Message
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {suspendModalOpen ? (
+        <div
+          className="md-modal-backdrop"
+          onClick={() => setSuspendModalOpen(false)}
+        >
+          <div className="md-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="md-modal-header">
+              <h3 className="md-modal-title">
                 {member.accountStatus === "Active"
-                  ? "Suspend Member?"
-                  : "Restore Member?"}
+                  ? "Suspend Member"
+                  : "Activate Member"}
               </h3>
               <button
                 type="button"
-                className="ms-modal-close"
-                onClick={() => setSuspendOpen(false)}
+                className="md-modal-close"
+                onClick={() => setSuspendModalOpen(false)}
                 aria-label="Close"
               >
-                <X size={15} />
+                {ICONS.close}
               </button>
             </div>
-            <div className="ms-modal-body">
-              <p className="ms-about-copy">
+            <div className="md-modal-body">
+              <p className="md-about-text">
                 {member.accountStatus === "Active"
-                  ? `Suspending ${member.name} (${member.id}) will hide their profile from discovery until restored.`
-                  : `Restoring ${member.name} (${member.id}) will mark the account as Active again.`}
+                  ? `Suspending ${member.name} (${member.id}) will restrict access until reactivated by an admin.`
+                  : `Reactivating ${member.name} (${member.id}) will restore normal account access.`}
               </p>
+              {member.accountStatus === "Active" ? (
+                <div className="md-field">
+                  <label htmlFor="md-suspend-reason">Reason (optional)</label>
+                  <textarea
+                    id="md-suspend-reason"
+                    className="md-textarea"
+                    placeholder="Add reason for suspending this account..."
+                    value={suspendReason}
+                    onChange={(e) => setSuspendReason(e.target.value)}
+                  />
+                </div>
+              ) : null}
             </div>
-            <div className="ms-modal-footer">
+            <div className="md-modal-footer">
               <button
                 type="button"
-                className="ms-btn-outline"
-                onClick={() => setSuspendOpen(false)}
+                className="md-btn md-btn-muted"
+                onClick={() => setSuspendModalOpen(false)}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                className="ms-btn-orange"
-                onClick={() => {
-                  const next = toggleMemberSuspension(member.id);
-                  setSuspendOpen(false);
-                  if (next) {
-                    showToast(
-                      next === "Suspended"
-                        ? `${member.name} suspended.`
-                        : `${member.name} restored to Active.`
-                    );
-                  }
-                }}
+                className="md-btn md-btn-primary"
+                onClick={handleConfirmSuspend}
               >
-                {member.accountStatus === "Active" ? "Suspend" : "Restore"}
+                {member.accountStatus === "Active"
+                  ? "Confirm Suspend"
+                  : "Activate Account"}
               </button>
             </div>
           </div>
         </div>
       ) : null}
 
-      {editOpen ? (
-        <EditProfileModal
-          member={member}
-          onClose={() => setEditOpen(false)}
-          onSave={(updates) => {
-            updateMemberProfile(member.id, updates);
-            setEditOpen(false);
-            showToast("Member profile updated.");
-          }}
-        />
-      ) : null}
-
-      {toast ? (
-        <div className="ms-toast" role="status">
-          {toast}
+      {editModalOpen ? (
+        <div
+          className="md-modal-backdrop"
+          onClick={() => setEditModalOpen(false)}
+        >
+          <div className="md-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="md-modal-header">
+              <h3 className="md-modal-title">Edit Member Profile</h3>
+              <button
+                type="button"
+                className="md-modal-close"
+                onClick={() => setEditModalOpen(false)}
+                aria-label="Close"
+              >
+                {ICONS.close}
+              </button>
+            </div>
+            <div className="md-modal-body">
+              <div className="md-form-grid">
+                <div className="md-field">
+                  <label htmlFor="md-edit-name">Full Name</label>
+                  <input
+                    id="md-edit-name"
+                    className="md-input"
+                    value={editForm.name}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({ ...prev, name: e.target.value }))
+                    }
+                  />
+                </div>
+                <div className="md-field">
+                  <label htmlFor="md-edit-age">Age</label>
+                  <input
+                    id="md-edit-age"
+                    type="number"
+                    className="md-input"
+                    value={editForm.age}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({ ...prev, age: e.target.value }))
+                    }
+                  />
+                </div>
+                <div className="md-field">
+                  <label htmlFor="md-edit-city">City</label>
+                  <input
+                    id="md-edit-city"
+                    className="md-input"
+                    value={editForm.city}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({ ...prev, city: e.target.value }))
+                    }
+                  />
+                </div>
+                <div className="md-field">
+                  <label htmlFor="md-edit-mobile">Mobile</label>
+                  <input
+                    id="md-edit-mobile"
+                    className="md-input"
+                    value={editForm.mobile}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        mobile: e.target.value,
+                      }))
+                    }
+                  />
+                </div>
+                <div className="md-field">
+                  <label htmlFor="md-edit-edu">Education</label>
+                  <input
+                    id="md-edit-edu"
+                    className="md-input"
+                    value={editForm.education}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        education: e.target.value,
+                      }))
+                    }
+                  />
+                </div>
+                <div className="md-field">
+                  <label htmlFor="md-edit-prof">Profession</label>
+                  <input
+                    id="md-edit-prof"
+                    className="md-input"
+                    value={editForm.profession}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        profession: e.target.value,
+                      }))
+                    }
+                  />
+                </div>
+                <div className="md-field full">
+                  <label htmlFor="md-edit-email">Email</label>
+                  <input
+                    id="md-edit-email"
+                    type="email"
+                    className="md-input"
+                    value={editForm.email}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        email: e.target.value,
+                      }))
+                    }
+                  />
+                </div>
+                <div className="md-field full">
+                  <label htmlFor="md-edit-about">About</label>
+                  <textarea
+                    id="md-edit-about"
+                    className="md-textarea"
+                    value={editForm.about}
+                    onChange={(e) =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        about: e.target.value,
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="md-modal-footer">
+              <button
+                type="button"
+                className="md-btn md-btn-muted"
+                onClick={() => setEditModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="md-btn md-btn-primary"
+                onClick={handleSaveEdit}
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
+
+      {toast ? <div className="md-toast">{toast}</div> : null}
     </div>
+  );
+}
+
+export function MemberDetail() {
+  const { memberId } = useParams<{ memberId: string }>();
+  const navigate = useNavigate();
+  const { members } = useMembers();
+
+  const member = members.find((item) => item.id === memberId);
+
+  if (!member) {
+    return (
+      <div className="md-wrap">
+        <button
+          type="button"
+          className="md-back-btn"
+          onClick={() => navigate("/members")}
+        >
+          {ICONS.chevronLeft}
+          <span>All Members</span>
+        </button>
+        <div className="md-card">
+          <p className="md-about-text">Member not found.</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <MemberDetailView
+      key={member.id}
+      member={member}
+      allMembers={members}
+    />
   );
 }
