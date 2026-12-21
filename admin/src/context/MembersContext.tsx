@@ -1,6 +1,10 @@
 import { createContext, type ReactNode, useContext, useState } from "react";
 import { INITIAL_MEMBERS } from "../data/membersMock";
-import type { AccountStatus, MemberRecord } from "../types/member";
+import type {
+  AccountStatus,
+  MemberRecord,
+  VerificationStatus,
+} from "../types/member";
 
 export interface MemberProfileUpdate {
   name: string;
@@ -18,6 +22,10 @@ interface MembersContextValue {
   toggleMemberSuspension: (memberId: string) => AccountStatus | null;
   togglePhotoVisibility: (memberId: string, photoId: string) => void;
   updateMemberProfile: (memberId: string, updates: MemberProfileUpdate) => void;
+  updateVerificationStatus: (
+    memberId: string,
+    status: VerificationStatus
+  ) => void;
 }
 
 const MembersContext = createContext<MembersContextValue | null>(null);
@@ -85,6 +93,19 @@ export function MembersProvider({ children }: { children: ReactNode }) {
     );
   };
 
+  const updateVerificationStatus = (
+    memberId: string,
+    status: VerificationStatus
+  ) => {
+    setMembers((prev) =>
+      prev.map((member) =>
+        member.id === memberId
+          ? { ...member, verificationStatus: status }
+          : member
+      )
+    );
+  };
+
   return (
     <MembersContext.Provider
       value={{
@@ -92,6 +113,7 @@ export function MembersProvider({ children }: { children: ReactNode }) {
         toggleMemberSuspension,
         togglePhotoVisibility,
         updateMemberProfile,
+        updateVerificationStatus,
       }}
     >
       {children}

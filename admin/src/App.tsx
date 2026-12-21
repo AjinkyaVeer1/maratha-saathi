@@ -6,6 +6,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { LoginPage } from "./pages/LoginPage";
 import { MemberDetail } from "./pages/MemberDetail";
 import { Users } from "./pages/Users";
+import { VerificationQueue } from "./pages/VerificationQueue";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const token = localStorage.getItem("ms_admin_token");
@@ -37,7 +38,11 @@ export function App() {
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/members" element={<Users />} />
             <Route path="/members/:memberId" element={<MemberDetail />} />
-            <Route path="/verification" element={<BlankSection />} />
+            <Route path="/verification" element={<VerificationQueue />} />
+            <Route
+              path="/verification/:memberId"
+              element={<VerificationQueue />}
+            />
             <Route path="/live-activity" element={<BlankSection />} />
             <Route path="/subscriptions" element={<BlankSection />} />
             <Route path="/payments" element={<BlankSection />} />
