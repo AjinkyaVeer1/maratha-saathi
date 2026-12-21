@@ -7,6 +7,7 @@ import { LiveActivity } from "./pages/LiveActivity";
 import { LoginPage } from "./pages/LoginPage";
 import { MemberDetail } from "./pages/MemberDetail";
 import { Payments } from "./pages/Payments";
+import { Reports } from "./pages/Reports";
 import { Subscriptions } from "./pages/Subscriptions";
 import { Users } from "./pages/Users";
 import { VerificationQueue } from "./pages/VerificationQueue";
@@ -49,7 +50,8 @@ export function App() {
             <Route path="/live-activity" element={<LiveActivity />} />
             <Route path="/subscriptions" element={<Subscriptions />} />
             <Route path="/payments" element={<Payments />} />
-            <Route path="/reports" element={<BlankSection />} />
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/reports/:ticketId" element={<Reports />} />
             <Route path="/teams" element={<BlankSection />} />
             <Route path="/master-data" element={<BlankSection />} />
             <Route path="/notifications" element={<BlankSection />} />

@@ -19,6 +19,20 @@ export interface ActivityFeedItem {
   tone: ActivityTone;
 }
 
+export type ReportPriority = "High" | "Medium" | "Low";
+export type ReportStatus = "In Process" | "Solved" | "Escalated";
+
+export interface ReportRecord {
+  id: string;
+  ticket: string;
+  memberId: string;
+  issue: string;
+  description: string;
+  priority: ReportPriority;
+  status: ReportStatus;
+  createdAt: string;
+}
+
 export interface MemberProfileUpdate {
   name: string;
   age: number;
@@ -43,6 +57,7 @@ interface NewActivityInput {
 interface MembersContextValue {
   members: MemberRecord[];
   activities: ActivityFeedItem[];
+  reports: ReportRecord[];
   addActivity: (entry: NewActivityInput) => void;
   toggleMemberSuspension: (memberId: string) => AccountStatus | null;
   togglePhotoVisibility: (memberId: string, photoId: string) => void;
@@ -51,6 +66,7 @@ interface MembersContextValue {
     memberId: string,
     status: VerificationStatus
   ) => void;
+  updateReportStatus: (reportId: string, status: ReportStatus) => void;
 }
 
 const MembersContext = createContext<MembersContextValue | null>(null);
@@ -127,7 +143,6 @@ function buildInitialActivities(members: MemberRecord[]): ActivityFeedItem[] {
     }
   });
 
-  // Interleave buckets so event types alternate naturally like the live feed
   const interleaved: ActivityFeedItem[] = [];
   const maxLen = Math.max(
     sentItems.length,
@@ -146,10 +161,141 @@ function buildInitialActivities(members: MemberRecord[]): ActivityFeedItem[] {
   return interleaved.slice(0, 24);
 }
 
+function buildInitialReports(members: MemberRecord[]): ReportRecord[] {
+  if (members.length === 0) return [];
+
+  const memberAt = (index: number) => members[index % members.length];
+
+  const seeds: Array<{
+    ticket: string;
+    memberIdx: number;
+    issue: string;
+    description: string;
+    priority: ReportPriority;
+    status: ReportStatus;
+    createdAt: string;
+  }> = [
+    {
+      ticket: "2568",
+      memberIdx: 0,
+      issue: "Fake or Misleading Profile",
+      description:
+        "I found the profile called Pooja Bhosale, ID - MS160926 is a fake profile please take necessary action against it.",
+      priority: "High",
+      status: "In Process",
+      createdAt: "Today, 11:20 AM",
+    },
+    {
+      ticket: "2569",
+      memberIdx: 1,
+      issue: "Fake or Misleading Profile",
+      description:
+        "Profile details and uploaded photos do not appear to match the person listed during our introductory call.",
+      priority: "Medium",
+      status: "Solved",
+      createdAt: "Yesterday, 4:15 PM",
+    },
+    {
+      ticket: "2570",
+      memberIdx: 2,
+      issue: "Incorrect Contact Details",
+      description:
+        "The contact number listed on the profile appears unreachable when attempting to connect via family.",
+      priority: "Low",
+      status: "Solved",
+      createdAt: "18 Dec 2026, 2:40 PM",
+    },
+    {
+      ticket: "2571",
+      memberIdx: 3,
+      issue: "Inappropriate Messages",
+      description:
+        "Received repeated unsolicited messages after declining a connect request on the mobile app.",
+      priority: "High",
+      status: "Escalated",
+      createdAt: "17 Dec 2026, 6:05 PM",
+    },
+    {
+      ticket: "2572",
+      memberIdx: 4,
+      issue: "Duplicate Profile",
+      description:
+        "The same biodata and family details appear across two separate accounts under slightly different names.",
+      priority: "Medium",
+      status: "In Process",
+      createdAt: "16 Dec 2026, 1:10 PM",
+    },
+    {
+      ticket: "2573",
+      memberIdx: 5,
+      issue: "Misleading Income Information",
+      description:
+        "Employer and annual income stated on the profile contradict details shared by the family.",
+      priority: "Medium",
+      status: "Escalated",
+      createdAt: "15 Dec 2026, 10:30 AM",
+    },
+    {
+      ticket: "2574",
+      memberIdx: 6,
+      issue: "Photo Visibility Issue",
+      description:
+        "Restricted gallery photo remained visible on the match card preview before the request was accepted.",
+      priority: "Low",
+      status: "Solved",
+      createdAt: "14 Dec 2026, 3:50 PM",
+    },
+    {
+      ticket: "2575",
+      memberIdx: 7,
+      issue: "Payment / Plan Not Activated",
+      description:
+        "UPI payment succeeded for the Silver plan but contact details remain locked on the app.",
+      priority: "High",
+      status: "In Process",
+      createdAt: "13 Dec 2026, 9:45 AM",
+    },
+    {
+      ticket: "2576",
+      memberIdx: 0,
+      issue: "Account Recovery Request",
+      description:
+        "Unable to receive OTP on the registered mobile number after switching handsets.",
+      priority: "Low",
+      status: "In Process",
+      createdAt: "12 Dec 2026, 5:25 PM",
+    },
+    {
+      ticket: "2577",
+      memberIdx: 2,
+      issue: "Harassment / Abuse",
+      description:
+        "Reported abusive language sent during an active chat conversation; requesting immediate moderation review.",
+      priority: "High",
+      status: "Escalated",
+      createdAt: "11 Dec 2026, 8:15 PM",
+    },
+  ];
+
+  return seeds.map((seed, idx) => ({
+    id: `rep-${idx + 1}`,
+    ticket: seed.ticket,
+    memberId: memberAt(seed.memberIdx).id,
+    issue: seed.issue,
+    description: seed.description,
+    priority: seed.priority,
+    status: seed.status,
+    createdAt: seed.createdAt,
+  }));
+}
+
 export function MembersProvider({ children }: { children: ReactNode }) {
   const [members, setMembers] = useState<MemberRecord[]>(INITIAL_MEMBERS);
   const [activities, setActivities] = useState<ActivityFeedItem[]>(() =>
     buildInitialActivities(INITIAL_MEMBERS)
+  );
+  const [reports, setReports] = useState<ReportRecord[]>(() =>
+    buildInitialReports(INITIAL_MEMBERS)
   );
 
   const addActivity = (entry: NewActivityInput) => {
@@ -301,16 +447,44 @@ export function MembersProvider({ children }: { children: ReactNode }) {
     });
   };
 
+  const updateReportStatus = (reportId: string, status: ReportStatus) => {
+    const targetReport = reports.find((item) => item.id === reportId);
+    if (!targetReport) return;
+
+    setReports((prev) =>
+      prev.map((item) => (item.id === reportId ? { ...item, status } : item))
+    );
+
+    if (targetReport.status === status) return;
+
+    const targetMember = members.find(
+      (member) => member.id === targetReport.memberId
+    );
+    addActivity({
+      actorName: targetMember?.name ?? "Member",
+      actorId: targetReport.memberId,
+      actionText: `Report ticket #${targetReport.ticket} marked ${status}`,
+      tone:
+        status === "Solved"
+          ? "green"
+          : status === "Escalated"
+            ? "red"
+            : "yellow",
+    });
+  };
+
   return (
     <MembersContext.Provider
       value={{
         members,
         activities,
+        reports,
         addActivity,
         toggleMemberSuspension,
         togglePhotoVisibility,
         updateMemberProfile,
         updateVerificationStatus,
+        updateReportStatus,
       }}
     >
       {children}
