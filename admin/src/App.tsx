@@ -2,10 +2,12 @@ import { type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { MembersProvider } from "./context/MembersContext";
+import { NotificationsProvider } from "./context/NotificationsContext";
 import { Dashboard } from "./pages/Dashboard";
 import { LiveActivity } from "./pages/LiveActivity";
 import { LoginPage } from "./pages/LoginPage";
 import { MemberDetail } from "./pages/MemberDetail";
+import { Notifications } from "./pages/Notifications";
 import { Payments } from "./pages/Payments";
 import { Reports } from "./pages/Reports";
 import { Subscriptions } from "./pages/Subscriptions";
@@ -28,41 +30,54 @@ function BlankSection() {
 export function App() {
   return (
     <MembersProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Navigate to="/login" replace />} />
-          <Route path="/login" element={<LoginPage />} />
+      <NotificationsProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<Navigate to="/login" replace />} />
+            <Route path="/login" element={<LoginPage />} />
 
-          <Route
-            element={
-              <RequireAuth>
-                <Layout />
-              </RequireAuth>
-            }
-          >
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/members" element={<Users />} />
-            <Route path="/members/:memberId" element={<MemberDetail />} />
-            <Route path="/verification" element={<VerificationQueue />} />
             <Route
-              path="/verification/:memberId"
-              element={<VerificationQueue />}
-            />
-            <Route path="/live-activity" element={<LiveActivity />} />
-            <Route path="/subscriptions" element={<Subscriptions />} />
-            <Route path="/payments" element={<Payments />} />
-            <Route path="/reports" element={<Reports />} />
-            <Route path="/reports/:ticketId" element={<Reports />} />
-            <Route path="/teams" element={<Team mode="list" />} />
-            <Route path="/teams/new" element={<Team mode="new" />} />
-            <Route path="/teams/:teamId" element={<Team mode="detail" />} />
-            <Route path="/master-data" element={<BlankSection />} />
-            <Route path="/notifications" element={<BlankSection />} />
-          </Route>
+              element={
+                <RequireAuth>
+                  <Layout />
+                </RequireAuth>
+              }
+            >
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/members" element={<Users />} />
+              <Route path="/members/:memberId" element={<MemberDetail />} />
+              <Route path="/verification" element={<VerificationQueue />} />
+              <Route
+                path="/verification/:memberId"
+                element={<VerificationQueue />}
+              />
+              <Route path="/live-activity" element={<LiveActivity />} />
+              <Route path="/subscriptions" element={<Subscriptions />} />
+              <Route path="/payments" element={<Payments />} />
+              <Route path="/reports" element={<Reports />} />
+              <Route path="/reports/:ticketId" element={<Reports />} />
+              <Route path="/teams" element={<Team mode="list" />} />
+              <Route path="/teams/new" element={<Team mode="new" />} />
+              <Route path="/teams/:teamId" element={<Team mode="detail" />} />
+              <Route path="/master-data" element={<BlankSection />} />
+              <Route
+                path="/notifications"
+                element={<Notifications mode="list" />}
+              />
+              <Route
+                path="/notifications/new"
+                element={<Notifications mode="new" />}
+              />
+              <Route
+                path="/notifications/:notificationId"
+                element={<Notifications mode="detail" />}
+              />
+            </Route>
 
-          <Route path="*" element={<Navigate to="/login" replace />} />
-        </Routes>
-      </BrowserRouter>
+            <Route path="*" element={<Navigate to="/login" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </NotificationsProvider>
     </MembersProvider>
   );
 }
