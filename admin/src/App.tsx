@@ -1,9 +1,11 @@
 import { type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { BlogsProvider } from "./context/BlogsContext";
 import { ContentProvider } from "./context/ContentContext";
 import { MembersProvider } from "./context/MembersContext";
 import { NotificationsProvider } from "./context/NotificationsContext";
+import { Blogs } from "./pages/Blogs";
 import { ContentPages } from "./pages/ContentPages";
 import { Dashboard } from "./pages/Dashboard";
 import { LiveActivity } from "./pages/LiveActivity";
@@ -34,64 +36,70 @@ export function App() {
     <MembersProvider>
       <NotificationsProvider>
         <ContentProvider>
-          <BrowserRouter>
-            <Routes>
-              <Route path="/" element={<Navigate to="/login" replace />} />
-              <Route path="/login" element={<LoginPage />} />
+          <BlogsProvider>
+            <BrowserRouter>
+              <Routes>
+                <Route path="/" element={<Navigate to="/login" replace />} />
+                <Route path="/login" element={<LoginPage />} />
 
-              <Route
-                element={
-                  <RequireAuth>
-                    <Layout />
-                  </RequireAuth>
-                }
-              >
-                <Route path="/dashboard" element={<Dashboard />} />
-                <Route path="/members" element={<Users />} />
-                <Route path="/members/:memberId" element={<MemberDetail />} />
-                <Route path="/verification" element={<VerificationQueue />} />
                 <Route
-                  path="/verification/:memberId"
-                  element={<VerificationQueue />}
-                />
-                <Route path="/live-activity" element={<LiveActivity />} />
-                <Route path="/subscriptions" element={<Subscriptions />} />
-                <Route path="/payments" element={<Payments />} />
-                <Route path="/reports" element={<Reports />} />
-                <Route path="/reports/:ticketId" element={<Reports />} />
-                <Route path="/teams" element={<Team mode="list" />} />
-                <Route path="/teams/new" element={<Team mode="new" />} />
-                <Route path="/teams/:teamId" element={<Team mode="detail" />} />
-                <Route path="/master-data" element={<BlankSection />} />
-                <Route
-                  path="/notifications"
-                  element={<Notifications mode="list" />}
-                />
-                <Route
-                  path="/notifications/new"
-                  element={<Notifications mode="new" />}
-                />
-                <Route
-                  path="/notifications/:notificationId"
-                  element={<Notifications mode="detail" />}
-                />
-                <Route
-                  path="/content"
-                  element={<ContentPages mode="list" />}
-                />
-                <Route
-                  path="/content/new"
-                  element={<ContentPages mode="new" />}
-                />
-                <Route
-                  path="/content/:pageId"
-                  element={<ContentPages mode="detail" />}
-                />
-              </Route>
+                  element={
+                    <RequireAuth>
+                      <Layout />
+                    </RequireAuth>
+                  }
+                >
+                  <Route path="/dashboard" element={<Dashboard />} />
+                  <Route path="/members" element={<Users />} />
+                  <Route path="/members/:memberId" element={<MemberDetail />} />
+                  <Route path="/verification" element={<VerificationQueue />} />
+                  <Route
+                    path="/verification/:memberId"
+                    element={<VerificationQueue />}
+                  />
+                  <Route path="/live-activity" element={<LiveActivity />} />
+                  <Route path="/subscriptions" element={<Subscriptions />} />
+                  <Route path="/payments" element={<Payments />} />
+                  <Route path="/reports" element={<Reports />} />
+                  <Route path="/reports/:ticketId" element={<Reports />} />
+                  <Route path="/teams" element={<Team mode="list" />} />
+                  <Route path="/teams/new" element={<Team mode="new" />} />
+                  <Route path="/teams/:teamId" element={<Team mode="detail" />} />
+                  <Route path="/master-data" element={<BlankSection />} />
+                  <Route
+                    path="/notifications"
+                    element={<Notifications mode="list" />}
+                  />
+                  <Route
+                    path="/notifications/new"
+                    element={<Notifications mode="new" />}
+                  />
+                  <Route
+                    path="/notifications/:notificationId"
+                    element={<Notifications mode="detail" />}
+                  />
+                  <Route
+                    path="/content"
+                    element={<ContentPages mode="list" />}
+                  />
+                  <Route
+                    path="/content/new"
+                    element={<ContentPages mode="new" />}
+                  />
+                  <Route
+                    path="/content/:pageId"
+                    element={<ContentPages mode="detail" />}
+                  />
+                  <Route path="/blogs" element={<Blogs mode="list" />} />
+                  <Route path="/blogs/new" element={<Blogs mode="new" />} />
+                  <Route path="/blogs/:postId" element={<Blogs mode="detail" />} />
+                  <Route path="/coupons" element={<BlankSection />} />
+                </Route>
 
-              <Route path="*" element={<Navigate to="/login" replace />} />
-            </Routes>
-          </BrowserRouter>
+                <Route path="*" element={<Navigate to="/login" replace />} />
+              </Routes>
+            </BrowserRouter>
+          </BlogsProvider>
         </ContentProvider>
       </NotificationsProvider>
     </MembersProvider>
