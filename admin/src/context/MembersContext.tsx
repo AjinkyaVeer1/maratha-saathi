@@ -33,6 +33,38 @@ export interface ReportRecord {
   createdAt: string;
 }
 
+export type TeamRole = "Super Admin" | "Admin" | "Support" | "Finance";
+export type PermissionLevel = "None" | "View" | "Manage";
+export type TeamStatus = "Active" | "Inactive";
+
+export interface TeamPermissions {
+  usersProfile: PermissionLevel;
+  verification: PermissionLevel;
+  subscriptionPayment: PermissionLevel;
+  blogsNotification: PermissionLevel;
+  reports: PermissionLevel;
+  masterData: PermissionLevel;
+}
+
+export interface TeamMemberRecord {
+  id: string;
+  name: string;
+  role: TeamRole;
+  mobile: string;
+  email: string;
+  permissions: TeamPermissions;
+  lastActive: string;
+  status: TeamStatus;
+}
+
+export interface TeamMemberInput {
+  name: string;
+  mobile: string;
+  email: string;
+  role: TeamRole;
+  permissions: TeamPermissions;
+}
+
 export interface MemberProfileUpdate {
   name: string;
   age: number;
@@ -58,6 +90,7 @@ interface MembersContextValue {
   members: MemberRecord[];
   activities: ActivityFeedItem[];
   reports: ReportRecord[];
+  teamMembers: TeamMemberRecord[];
   addActivity: (entry: NewActivityInput) => void;
   toggleMemberSuspension: (memberId: string) => AccountStatus | null;
   togglePhotoVisibility: (memberId: string, photoId: string) => void;
@@ -67,9 +100,83 @@ interface MembersContextValue {
     status: VerificationStatus
   ) => void;
   updateReportStatus: (reportId: string, status: ReportStatus) => void;
+  addTeamMember: (input: TeamMemberInput) => TeamMemberRecord;
+  updateTeamMember: (teamId: string, input: TeamMemberInput) => void;
+  toggleTeamMemberStatus: (teamId: string) => TeamStatus | null;
 }
 
 const MembersContext = createContext<MembersContextValue | null>(null);
+
+const INITIAL_TEAM_MEMBERS: TeamMemberRecord[] = [
+  {
+    id: "TM-1001",
+    name: "Tanmay Kalbhor",
+    role: "Super Admin",
+    mobile: "9563254784",
+    email: "tanmay@marathasaathi.com",
+    permissions: {
+      usersProfile: "Manage",
+      verification: "Manage",
+      subscriptionPayment: "Manage",
+      blogsNotification: "Manage",
+      reports: "Manage",
+      masterData: "Manage",
+    },
+    lastActive: "Now",
+    status: "Active",
+  },
+  {
+    id: "TM-1002",
+    name: "Shantanu Gagare",
+    role: "Admin",
+    mobile: "9563254784",
+    email: "shantanu@marathasaathi.com",
+    permissions: {
+      usersProfile: "Manage",
+      verification: "Manage",
+      subscriptionPayment: "Manage",
+      blogsNotification: "Manage",
+      reports: "Manage",
+      masterData: "Manage",
+    },
+    lastActive: "2 hr Ago",
+    status: "Active",
+  },
+  {
+    id: "TM-1003",
+    name: "Poorva Pande",
+    role: "Support",
+    mobile: "9563254784",
+    email: "poorva@marathasaathi.com",
+    permissions: {
+      usersProfile: "None",
+      verification: "Manage",
+      subscriptionPayment: "None",
+      blogsNotification: "None",
+      reports: "Manage",
+      masterData: "None",
+    },
+    lastActive: "Yesterday",
+    status: "Active",
+  },
+  {
+    id: "TM-1004",
+    name: "Ajinkya Veer",
+    role: "Finance",
+    mobile: "9563254784",
+    email: "ajinkya@marathasaathi.com",
+    permissions: {
+      usersProfile: "None",
+      verification: "None",
+      subscriptionPayment: "Manage",
+      blogsNotification: "None",
+      reports: "None",
+      masterData: "None",
+    },
+    lastActive: "3 Days Ago",
+    status: "Inactive",
+  },
+];
 
 function formatNowTimestamp(): string {
   const now = new Date();
@@ -297,6 +404,8 @@ export function MembersProvider({ children }: { children: ReactNode }) {
   const [reports, setReports] = useState<ReportRecord[]>(() =>
     buildInitialReports(INITIAL_MEMBERS)
   );
+  const [teamMembers, setTeamMembers] =
+    useState<TeamMemberRecord[]>(INITIAL_TEAM_MEMBERS);
 
   const addActivity = (entry: NewActivityInput) => {
     const newItem: ActivityFeedItem = {
@@ -473,18 +582,100 @@ export function MembersProvider({ children }: { children: ReactNode }) {
     });
   };
 
+  const addTeamMember = (input: TeamMemberInput): TeamMemberRecord => {
+    const nextNumber = 1001 + teamMembers.length;
+    const newMember: TeamMemberRecord = {
+      id: `TM-${nextNumber}`,
+      name: input.name.trim(),
+      mobile: input.mobile.trim(),
+      email: input.email.trim().toLowerCase(),
+      role: input.role,
+      permissions: { ...input.permissions },
+      lastActive: "Invited just now",
+      status: "Active",
+    };
+
+    setTeamMembers((prev) => [...prev, newMember]);
+
+    addActivity({
+      actorName: newMember.name,
+      actorId: newMember.id,
+      actionText: `Invited to team as ${newMember.role}`,
+      tone: "green",
+    });
+
+    return newMember;
+  };
+
+  const updateTeamMember = (teamId: string, input: TeamMemberInput) => {
+    const target = teamMembers.find((member) => member.id === teamId);
+    if (!target) return;
+
+    setTeamMembers((prev) =>
+      prev.map((member) =>
+        member.id === teamId
+          ? {
+              ...member,
+              name: input.name.trim(),
+              mobile: input.mobile.trim(),
+              email: input.email.trim().toLowerCase(),
+              role: input.role,
+              permissions: { ...input.permissions },
+            }
+          : member
+      )
+    );
+
+    addActivity({
+      actorName: input.name.trim(),
+      actorId: teamId,
+      actionText: `Team access updated (${input.role})`,
+      tone: "yellow",
+    });
+  };
+
+  const toggleTeamMemberStatus = (teamId: string): TeamStatus | null => {
+    const target = teamMembers.find((member) => member.id === teamId);
+    if (!target) return null;
+
+    const nextStatus: TeamStatus =
+      target.status === "Active" ? "Inactive" : "Active";
+
+    setTeamMembers((prev) =>
+      prev.map((member) =>
+        member.id === teamId ? { ...member, status: nextStatus } : member
+      )
+    );
+
+    addActivity({
+      actorName: target.name,
+      actorId: target.id,
+      actionText:
+        nextStatus === "Active"
+          ? "Team account activated"
+          : "Team account deactivated",
+      tone: nextStatus === "Active" ? "green" : "red",
+    });
+
+    return nextStatus;
+  };
+
   return (
     <MembersContext.Provider
       value={{
         members,
         activities,
         reports,
+        teamMembers,
         addActivity,
         toggleMemberSuspension,
         togglePhotoVisibility,
         updateMemberProfile,
         updateVerificationStatus,
         updateReportStatus,
+        addTeamMember,
+        updateTeamMember,
+        toggleTeamMemberStatus,
       }}
     >
       {children}

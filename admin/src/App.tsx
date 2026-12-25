@@ -9,6 +9,7 @@ import { MemberDetail } from "./pages/MemberDetail";
 import { Payments } from "./pages/Payments";
 import { Reports } from "./pages/Reports";
 import { Subscriptions } from "./pages/Subscriptions";
+import { Team } from "./pages/Team";
 import { Users } from "./pages/Users";
 import { VerificationQueue } from "./pages/VerificationQueue";
 
@@ -52,7 +53,9 @@ export function App() {
             <Route path="/payments" element={<Payments />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/reports/:ticketId" element={<Reports />} />
-            <Route path="/teams" element={<BlankSection />} />
+            <Route path="/teams" element={<Team mode="list" />} />
+            <Route path="/teams/new" element={<Team mode="new" />} />
+            <Route path="/teams/:teamId" element={<Team mode="detail" />} />
             <Route path="/master-data" element={<BlankSection />} />
             <Route path="/notifications" element={<BlankSection />} />
           </Route>
