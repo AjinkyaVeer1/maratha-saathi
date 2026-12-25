@@ -6,6 +6,7 @@ import {
   CreditCard,
   Crown,
   Database,
+  Files,
   FileText,
   LayoutGrid,
   UserCheck,
@@ -40,6 +41,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Team", path: "/teams", icon: UsersRound },
   { label: "Master Data", path: "/master-data", icon: Database },
   { label: "Notification", path: "/notifications", icon: Bell, badge: 20 },
+  { label: "Content", path: "/content", icon: Files },
 ];
 
 interface SidebarProps {
