@@ -521,7 +521,7 @@ export default function BasicInfoScreen() {
 
       <StepFooter
         onPrimaryPress={handleContinue}
-        secondaryLabel="I will fill this later"
+        
         secondaryVariant="button"
         onSecondaryPress={handleSkip}
       />
