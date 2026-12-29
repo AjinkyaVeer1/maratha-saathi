@@ -108,7 +108,7 @@ export const DIET_OPTIONS = [
   "Vegetarian",
   "Non-Vegetarian",
   "Eggetarian",
-  "Jain",
+  "Vegan",
 ] as const;
 
 export const COUNTRY_OPTIONS = [

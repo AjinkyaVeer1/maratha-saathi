@@ -1,3 +1,4 @@
+import { type ComponentRef, type ReactNode, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -22,9 +23,28 @@ import {
 } from "../../src/constants/options";
 import { COLORS, SPACING } from "../../src/constants/theme";
 import {
+  type FamilyData,
   getProfileCopy,
   useOnboardingStore,
 } from "../../src/store/onboardingStore";
+
+type FamilyErrors = Partial<Record<keyof FamilyData, string>>;
+
+const SAME_AS_LOGIN_MSG =
+  "Use a different number than the one used for login.";
+
+function normalizeMobile(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length < 10) return "";
+  return digits.slice(-10);
+}
+
+function parseSiblingCount(value: string): number | null {
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "none") return 0;
+  if (/^\d+$/.test(normalized)) return Number.parseInt(normalized, 10);
+  return null;
+}
 
 function SectionLabel({ title }: { title: string }) {
   return (
@@ -35,15 +55,139 @@ function SectionLabel({ title }: { title: string }) {
   );
 }
 
+function WheelFieldWithError({
+  error,
+  children,
+}: {
+  error?: string;
+  children: ReactNode;
+}) {
+  return (
+    <View style={styles.fieldCol}>
+      <View style={styles.wheelRow}>{children}</View>
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+    </View>
+  );
+}
+
 export default function FamilyBackgroundScreen() {
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const managedBy = useOnboardingStore((state) => state.managedBy);
   const relation = useOnboardingStore((state) => state.relation);
+  const mobileNumber = useOnboardingStore((state) => state.mobileNumber);
   const family = useOnboardingStore((state) => state.family);
   const updateFamily = useOnboardingStore((state) => state.updateFamily);
 
+  const [errors, setErrors] = useState<FamilyErrors>({});
   const copy = getProfileCopy(managedBy, relation);
 
-  const goNext = () => router.push("/(onboarding)/education-career");
+  const loginMobile = useMemo(
+    () => normalizeMobile(mobileNumber),
+    [mobileNumber]
+  );
+
+  const clearErrors = (...keys: (keyof FamilyData)[]) => {
+    setErrors((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of keys) {
+        if (next[key]) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const validate = (): boolean => {
+    const next: FamilyErrors = {};
+
+    if (!family.fatherName.trim()) {
+      next.fatherName = "Father's Name is required.";
+    }
+    if (!family.motherName.trim()) {
+      next.motherName = "Mother's Name is required.";
+    }
+
+    const digits = family.parentMobile.replace(/\D/g, "");
+    if (!digits) {
+      next.parentMobile = "Mobile number is required.";
+    } else if (loginMobile && digits === loginMobile) {
+      next.parentMobile = SAME_AS_LOGIN_MSG;
+    } else if (!/^[6-9]\d{9}$/.test(digits)) {
+      next.parentMobile = "Enter a valid 10-digit mobile number.";
+    }
+
+    if (!family.fatherAlive.trim()) {
+      next.fatherAlive = "Required.";
+    }
+    if (!family.motherAlive.trim()) {
+      next.motherAlive = "Required.";
+    }
+    if (!family.brothers.trim()) {
+      next.brothers = "Required.";
+    }
+    if (!family.marriedBrothers.trim()) {
+      next.marriedBrothers = "Required.";
+    }
+    if (!family.sisters.trim()) {
+      next.sisters = "Required.";
+    }
+    if (!family.marriedSisters.trim()) {
+      next.marriedSisters = "Required.";
+    }
+
+    const totalBrothers = parseSiblingCount(family.brothers);
+    const marriedBrothers = parseSiblingCount(family.marriedBrothers);
+    if (
+      totalBrothers !== null &&
+      marriedBrothers !== null &&
+      marriedBrothers > totalBrothers
+    ) {
+      next.marriedBrothers = "Cannot exceed total brothers.";
+    }
+
+    const totalSisters = parseSiblingCount(family.sisters);
+    const marriedSisters = parseSiblingCount(family.marriedSisters);
+    if (
+      totalSisters !== null &&
+      marriedSisters !== null &&
+      marriedSisters > totalSisters
+    ) {
+      next.marriedSisters = "Cannot exceed total sisters.";
+    }
+
+    if (!family.nativeRegion.trim()) {
+      next.nativeRegion = "Native Region is required.";
+    }
+    if (!family.nativeVillage.trim()) {
+      next.nativeVillage = "Native Village / Town is required.";
+    }
+
+    setErrors(next);
+    if (Object.keys(next).length > 0) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      return false;
+    }
+    return true;
+  };
+
+  const handleContinue = () => {
+    if (!validate()) return;
+    router.push("/(onboarding)/education-career");
+  };
+
+  const handleSkip = () => {
+    setErrors({});
+    router.push("/(onboarding)/education-career");
+  };
+
+  const activeErrorMessages = Object.values(errors).filter(Boolean);
+  const hasErrors = activeErrorMessages.length > 0;
+  const onlySameNumberError =
+    activeErrorMessages.length === 1 &&
+    errors.parentMobile === SAME_AS_LOGIN_MSG;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -54,6 +198,7 @@ export default function FamilyBackgroundScreen() {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -67,7 +212,11 @@ export default function FamilyBackgroundScreen() {
             required
             placeholder="Enter Father's Name"
             value={family.fatherName}
-            onChangeText={(fatherName) => updateFamily({ fatherName })}
+            error={errors.fatherName}
+            onChangeText={(fatherName) => {
+              updateFamily({ fatherName });
+              clearErrors("fatherName");
+            }}
           />
 
           <FormInput
@@ -75,7 +224,11 @@ export default function FamilyBackgroundScreen() {
             required
             placeholder="Enter Mother's Name"
             value={family.motherName}
-            onChangeText={(motherName) => updateFamily({ motherName })}
+            error={errors.motherName}
+            onChangeText={(motherName) => {
+              updateFamily({ motherName });
+              clearErrors("motherName");
+            }}
           />
 
           <FormInput
@@ -85,74 +238,115 @@ export default function FamilyBackgroundScreen() {
             keyboardType="phone-pad"
             maxLength={10}
             value={family.parentMobile}
-            onChangeText={(parentMobile) =>
-              updateFamily({ parentMobile: parentMobile.replace(/\D/g, "") })
-            }
+            error={errors.parentMobile}
+            onChangeText={(raw) => {
+              const digits = raw.replace(/\D/g, "").slice(0, 10);
+              updateFamily({ parentMobile: digits });
+
+              if (loginMobile && digits.length === 10 && digits === loginMobile) {
+                setErrors((prev) => ({
+                  ...prev,
+                  parentMobile: SAME_AS_LOGIN_MSG,
+                }));
+              } else {
+                clearErrors("parentMobile");
+              }
+            }}
           />
 
           <View style={styles.row}>
-            <WheelSelectField
-              label={copy.fatherAliveLabel}
-              pickerTitle="Is Your Father Alive"
-              required
-              placeholder="Select"
-              value={family.fatherAlive}
-              options={YES_NO_OPTIONS}
-              onSelect={(fatherAlive) => updateFamily({ fatherAlive })}
-            />
-            <WheelSelectField
-              label={copy.motherAliveLabel}
-              pickerTitle="Is Your Mother Alive"
-              required
-              placeholder="Select"
-              value={family.motherAlive}
-              options={YES_NO_OPTIONS}
-              onSelect={(motherAlive) => updateFamily({ motherAlive })}
-            />
+            <WheelFieldWithError error={errors.fatherAlive}>
+              <WheelSelectField
+                label={copy.fatherAliveLabel}
+                pickerTitle="Is Your Father Alive"
+                required
+                placeholder="Select"
+                value={family.fatherAlive}
+                options={YES_NO_OPTIONS}
+                onSelect={(fatherAlive) => {
+                  updateFamily({ fatherAlive });
+                  clearErrors("fatherAlive");
+                }}
+              />
+            </WheelFieldWithError>
+            <WheelFieldWithError error={errors.motherAlive}>
+              <WheelSelectField
+                label={copy.motherAliveLabel}
+                pickerTitle="Is Your Mother Alive"
+                required
+                placeholder="Select"
+                value={family.motherAlive}
+                options={YES_NO_OPTIONS}
+                onSelect={(motherAlive) => {
+                  updateFamily({ motherAlive });
+                  clearErrors("motherAlive");
+                }}
+              />
+            </WheelFieldWithError>
           </View>
 
           <SectionLabel title="Siblings" />
 
           <View style={styles.row}>
-            <WheelSelectField
-              label="Brother"
-              pickerTitle="Brother"
-              required
-              placeholder="Select"
-              value={family.brothers}
-              options={SIBLING_COUNT_OPTIONS}
-              onSelect={(brothers) => updateFamily({ brothers })}
-            />
-            <WheelSelectField
-              label="Married Brother"
-              pickerTitle="Married Brother"
-              required
-              placeholder="Select"
-              value={family.marriedBrothers}
-              options={SIBLING_COUNT_OPTIONS}
-              onSelect={(marriedBrothers) => updateFamily({ marriedBrothers })}
-            />
+            <WheelFieldWithError error={errors.brothers}>
+              <WheelSelectField
+                label="Brother"
+                pickerTitle="Brother"
+                required
+                placeholder="Select"
+                value={family.brothers}
+                options={SIBLING_COUNT_OPTIONS}
+                onSelect={(brothers) => {
+                  updateFamily({ brothers });
+                  clearErrors("brothers", "marriedBrothers");
+                }}
+              />
+            </WheelFieldWithError>
+            <WheelFieldWithError error={errors.marriedBrothers}>
+              <WheelSelectField
+                label="Married Brother"
+                pickerTitle="Married Brother"
+                required
+                placeholder="Select"
+                value={family.marriedBrothers}
+                options={SIBLING_COUNT_OPTIONS}
+                onSelect={(marriedBrothers) => {
+                  updateFamily({ marriedBrothers });
+                  clearErrors("marriedBrothers");
+                }}
+              />
+            </WheelFieldWithError>
           </View>
 
           <View style={styles.row}>
-            <WheelSelectField
-              label="Sister"
-              pickerTitle="Sister"
-              required
-              placeholder="Select"
-              value={family.sisters}
-              options={SIBLING_COUNT_OPTIONS}
-              onSelect={(sisters) => updateFamily({ sisters })}
-            />
-            <WheelSelectField
-              label="Married Sister"
-              pickerTitle="Married Sister"
-              required
-              placeholder="Select"
-              value={family.marriedSisters}
-              options={SIBLING_COUNT_OPTIONS}
-              onSelect={(marriedSisters) => updateFamily({ marriedSisters })}
-            />
+            <WheelFieldWithError error={errors.sisters}>
+              <WheelSelectField
+                label="Sister"
+                pickerTitle="Sister"
+                required
+                placeholder="Select"
+                value={family.sisters}
+                options={SIBLING_COUNT_OPTIONS}
+                onSelect={(sisters) => {
+                  updateFamily({ sisters });
+                  clearErrors("sisters", "marriedSisters");
+                }}
+              />
+            </WheelFieldWithError>
+            <WheelFieldWithError error={errors.marriedSisters}>
+              <WheelSelectField
+                label="Married Sister"
+                pickerTitle="Married Sister"
+                required
+                placeholder="Select"
+                value={family.marriedSisters}
+                options={SIBLING_COUNT_OPTIONS}
+                onSelect={(marriedSisters) => {
+                  updateFamily({ marriedSisters });
+                  clearErrors("marriedSisters");
+                }}
+              />
+            </WheelFieldWithError>
           </View>
 
           <SectionLabel title="Roots & Family Background" />
@@ -163,7 +357,11 @@ export default function FamilyBackgroundScreen() {
             placeholder="Select Region"
             value={family.nativeRegion}
             options={NATIVE_REGION_OPTIONS}
-            onSelect={(nativeRegion) => updateFamily({ nativeRegion })}
+            error={errors.nativeRegion}
+            onSelect={(nativeRegion) => {
+              updateFamily({ nativeRegion });
+              clearErrors("nativeRegion");
+            }}
           />
 
           <FormInput
@@ -171,7 +369,11 @@ export default function FamilyBackgroundScreen() {
             required
             placeholder="Enter Village/Town"
             value={family.nativeVillage}
-            onChangeText={(nativeVillage) => updateFamily({ nativeVillage })}
+            error={errors.nativeVillage}
+            onChangeText={(nativeVillage) => {
+              updateFamily({ nativeVillage });
+              clearErrors("nativeVillage");
+            }}
           />
 
           <FormInput
@@ -193,11 +395,21 @@ export default function FamilyBackgroundScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {hasErrors ? (
+        <View style={styles.summaryBar}>
+          <Text style={styles.summaryText}>
+            {onlySameNumberError
+              ? SAME_AS_LOGIN_MSG
+              : "Please fill in all required fields marked with *."}
+          </Text>
+        </View>
+      ) : null}
+
       <StepFooter
-        onPrimaryPress={goNext}
+        onPrimaryPress={handleContinue}
         secondaryLabel="I will fill this later"
         secondaryVariant="button"
-        onSecondaryPress={goNext}
+        onSecondaryPress={handleSkip}
       />
     </SafeAreaView>
   );
@@ -243,5 +455,30 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 12,
+  },
+  fieldCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  wheelRow: {
+    flexDirection: "row",
+  },
+  errorText: {
+    fontSize: 11.5,
+    color: COLORS.error,
+    marginTop: 4,
+  },
+  summaryBar: {
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  summaryText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
   },
 });

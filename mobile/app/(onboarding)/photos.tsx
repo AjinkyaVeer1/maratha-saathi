@@ -26,6 +26,29 @@ import {
   useOnboardingStore,
 } from "../../src/store/onboardingStore";
 
+function validateOptionalIdNumber(idType: string, raw: string): string | null {
+  const value = raw.trim().toUpperCase();
+  if (!value) return null;
+
+  const activeType = idType || "PAN Card";
+  if (activeType === "PAN Card" && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(value)) {
+    return "Enter a valid PAN number (e.g. ABCDE1234F).";
+  }
+  if (
+    activeType === "Aadhaar Card" &&
+    !/^\d{12}$/.test(value.replace(/\s/g, ""))
+  ) {
+    return "Enter a valid 12-digit Aadhaar number.";
+  }
+  if (activeType === "Passport" && !/^[A-Z][0-9]{7}$/.test(value)) {
+    return "Enter a valid Passport number (e.g. A1234567).";
+  }
+  if (activeType === "Driving Licence" && value.length < 8) {
+    return "Enter a valid Driving Licence number.";
+  }
+  return null;
+}
+
 export default function PhotosVerificationScreen() {
   const managedBy = useOnboardingStore((state) => state.managedBy);
   const relation = useOnboardingStore((state) => state.relation);
@@ -40,11 +63,14 @@ export default function PhotosVerificationScreen() {
   const setIdDocument = useOnboardingStore((state) => state.setIdDocument);
 
   const [previewUri, setPreviewUri] = useState<string | null>(null);
+  const [idError, setIdError] = useState<string | null>(null);
 
   const copy = getProfileCopy(managedBy, relation);
   const activeIdLabel = idType || "PAN Card";
 
-  const pickImage = async (onPicked: (asset: ImagePicker.ImagePickerAsset) => void) => {
+  const pickImage = async (
+    onPicked: (asset: ImagePicker.ImagePickerAsset) => void
+  ) => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       Alert.alert(
@@ -71,8 +97,6 @@ export default function PhotosVerificationScreen() {
     });
   };
 
-  
-
   const handlePickIdDocument = () => {
     pickImage((asset) => {
       const sizeMb = asset.fileSize
@@ -80,14 +104,26 @@ export default function PhotosVerificationScreen() {
         : "Ready";
       setIdDocument({
         uri: asset.uri,
-        name: asset.fileName ?? `${activeIdLabel.toLowerCase().replace(/\s+/g, "-")}.jpg`,
+        name:
+          asset.fileName ??
+          `${activeIdLabel.toLowerCase().replace(/\s+/g, "-")}.jpg`,
         sizeLabel: `${sizeMb} • Uploaded`,
       });
     });
   };
 
   const handleFinish = () => {
+    const formatErr = validateOptionalIdNumber(idType, idNumber);
+    if (formatErr) {
+      setIdError(formatErr);
+      return;
+    }
     // TODO: upload photos + ID document, save profile via API, then route to /(tabs)/home
+    router.replace("/(onboarding)/complete");
+  };
+
+  const handleSkip = () => {
+    setIdError(null);
     router.replace("/(onboarding)/complete");
   };
 
@@ -156,14 +192,28 @@ export default function PhotosVerificationScreen() {
           placeholder="Select ID"
           value={idType}
           options={ID_TYPE_OPTIONS}
-          onSelect={setIdType}
+          onSelect={(val) => {
+            setIdType(val);
+            setIdError(null);
+          }}
         />
 
         <FormInput
           placeholder={`Enter ${activeIdLabel} Number`}
           autoCapitalize="characters"
+          keyboardType={
+            activeIdLabel === "Aadhaar Card" ? "number-pad" : "default"
+          }
           value={idNumber}
-          onChangeText={setIdNumber}
+          error={idError ?? undefined}
+          onChangeText={(text) => {
+            setIdNumber(
+              activeIdLabel === "Aadhaar Card"
+                ? text.replace(/\D/g, "").slice(0, 12)
+                : text.toUpperCase()
+            );
+            setIdError(null);
+          }}
         />
 
         <View style={styles.uploadBox}>
@@ -205,10 +255,7 @@ export default function PhotosVerificationScreen() {
                 color={COLORS.textPrimary}
               />
             </Pressable>
-            <Pressable
-              onPress={() => setIdDocument(null)}
-              hitSlop={8}
-            >
+            <Pressable onPress={() => setIdDocument(null)} hitSlop={8}>
               <Ionicons
                 name="trash-outline"
                 size={20}
@@ -222,8 +269,8 @@ export default function PhotosVerificationScreen() {
       <StepFooter
         onPrimaryPress={handleFinish}
         secondaryLabel="I will fill this later"
-        secondaryVariant="link"
-        onSecondaryPress={handleFinish}
+        secondaryVariant="button"
+        onSecondaryPress={handleSkip}
       />
 
       <Modal

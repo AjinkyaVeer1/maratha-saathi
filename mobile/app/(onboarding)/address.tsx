@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type ComponentRef, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -24,8 +24,9 @@ import {
   getCountryNames,
   getStatesForCountry,
 } from "../../src/constants/locations";
-import { useProfile } from "../../src/context/ProfileContext";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
+import { useOnboardingStore } from "../../src/store/onboardingStore";
 
 type ActivePicker = "country" | "state" | "city" | null;
 
@@ -51,8 +52,12 @@ function isCustomSavedCity(
 }
 
 export default function AddressScreen() {
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const { from } = useLocalSearchParams<{ from?: string }>();
   const { address, updateAddress } = useProfile();
+  const updateOnboardingAddress = useOnboardingStore(
+    (state) => state.updateAddress
+  );
 
   const [country, setCountry] = useState(address.country);
   const [stateName, setStateName] = useState(address.state);
@@ -201,7 +206,11 @@ export default function AddressScreen() {
     }
 
     setErrors(nextErrors);
-    return Object.keys(nextErrors).length === 0;
+    if (Object.keys(nextErrors).length > 0) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      return false;
+    }
+    return true;
   };
 
   const handleBack = () => {
@@ -213,16 +222,25 @@ export default function AddressScreen() {
   const handleSave = () => {
     if (!validate()) return;
 
+    const finalCity = city === CITY_OTHER_OPTION ? customCity.trim() : city;
     const payload = {
       country,
       state: stateName,
-      city: city === CITY_OTHER_OPTION ? customCity.trim() : city,
+      city: finalCity,
       landmark: landmark.trim(),
       houseNo: houseNo.trim(),
       postalCode: postalCode.trim(),
     };
 
     updateAddress(payload);
+    updateOnboardingAddress({
+      country: payload.country,
+      state: payload.state,
+      city: payload.city,
+      landmark: payload.landmark,
+      houseFlatNo: payload.houseNo,
+      pincode: payload.postalCode,
+    });
 
     if (from === "profile") {
       if (router.canGoBack()) {
@@ -240,6 +258,7 @@ export default function AddressScreen() {
   };
 
   const handleSkip = () => {
+    setErrors({});
     router.push("/family-background");
   };
 
@@ -274,6 +293,8 @@ export default function AddressScreen() {
     }
   };
 
+  const hasErrors = Object.values(errors).some(Boolean);
+
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
       <KeyboardAvoidingView
@@ -281,6 +302,7 @@ export default function AddressScreen() {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -437,6 +459,14 @@ export default function AddressScreen() {
           </View>
         </ScrollView>
 
+        {hasErrors ? (
+          <View style={styles.summaryBar}>
+            <Text style={styles.summaryText}>
+              Please fill in all required fields marked with *.
+            </Text>
+          </View>
+        ) : null}
+
         <View style={styles.footer}>
           <Pressable
             onPress={handleSave}
@@ -457,7 +487,6 @@ export default function AddressScreen() {
           {from !== "profile" ? (
             <Pressable
               onPress={handleSkip}
-              hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel="I will fill this later"
               style={({ pressed }) => [
@@ -538,7 +567,7 @@ const styles = StyleSheet.create({
     color: "#3A322D",
   },
   asterisk: {
-    color: "#E03B24",
+    color: COLORS.error,
     fontWeight: "700",
   },
   input: {
@@ -552,20 +581,33 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
   },
   inputError: {
-    borderColor: "#E03B24",
+    borderColor: COLORS.error,
   },
   errorText: {
     fontSize: 11.5,
-    color: "#C44106",
+    color: COLORS.error,
+  },
+  summaryBar: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  summaryText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
   },
   footer: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.background,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
     paddingHorizontal: SPACING.md,
     paddingTop: 14,
     paddingBottom: 14,
-    gap: 8,
+    gap: 10,
   },
   saveBtn: {
     height: 50,
@@ -580,9 +622,13 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
   },
   laterBtn: {
+    height: 46,
+    borderRadius: 10,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.inputBorder,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 10,
   },
   laterBtnText: {
     fontSize: 13.5,
