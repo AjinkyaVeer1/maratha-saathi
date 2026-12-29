@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import logoSvg from "../assets/logo.svg";
+import { adminApi } from "../services/adminApi";
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -28,18 +29,12 @@ export function LoginPage() {
     setSubmitting(true);
 
     try {
-      // TODO: wire to backend once /admin/auth/login is ready:
-      // const { data } = await apiClient.post("/admin/auth/login", {
-      //   email: trimmedEmail,
-      //   password,
-      // });
-      // localStorage.setItem("ms_admin_token", data.token);
-
-      localStorage.setItem("ms_admin_token", "preview-token");
-      localStorage.setItem("ms_admin_email", trimmedEmail);
+      await adminApi.login(trimmedEmail, password);
       navigate("/dashboard", { replace: true });
-    } catch {
-      setError("Invalid email or password. Please try again.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Login failed. Please try again."
+      );
     } finally {
       setSubmitting(false);
     }

@@ -1,0 +1,39 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "maratha-saathi-api",
+  "main": "./src/index.ts",
+  "compatibility_date": "2026-12-29",
+
+  "assets": {
+    "directory": "../admin/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "maratha-saathi-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "r2_buckets": [
+    {
+      "binding": "MEDIA_BUCKET",
+      "bucket_name": "maratha-saathi-media"
+    }
+  ],
+
+  "triggers": {
+    "crons": ["0 3 * * *"]
+  },
+
+  "vars": {
+    "ENVIRONMENT": "development",
+    "R2_BUCKET_NAME": "maratha-saathi-media",
+    "ALLOWED_ORIGINS": "http://localhost:5173,http://localhost:8081"
+  }
+}
