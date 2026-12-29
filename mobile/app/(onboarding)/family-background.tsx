@@ -1,4 +1,4 @@
-import { type ComponentRef, type ReactNode, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -29,6 +29,15 @@ import {
 } from "../../src/store/onboardingStore";
 
 type FamilyErrors = Partial<Record<keyof FamilyData, string>>;
+
+const SAME_AS_LOGIN_MSG =
+  "Use a different number than the one used for login.";
+
+function normalizeMobile(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length < 10) return "";
+  return digits.slice(-10);
+}
 
 function parseSiblingCount(value: string): number | null {
   const normalized = value.trim().toLowerCase();
@@ -65,11 +74,17 @@ export default function FamilyBackgroundScreen() {
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const managedBy = useOnboardingStore((state) => state.managedBy);
   const relation = useOnboardingStore((state) => state.relation);
+  const mobileNumber = useOnboardingStore((state) => state.mobileNumber);
   const family = useOnboardingStore((state) => state.family);
   const updateFamily = useOnboardingStore((state) => state.updateFamily);
 
   const [errors, setErrors] = useState<FamilyErrors>({});
   const copy = getProfileCopy(managedBy, relation);
+
+  const loginMobile = useMemo(
+    () => normalizeMobile(mobileNumber),
+    [mobileNumber]
+  );
 
   const clearErrors = (...keys: (keyof FamilyData)[]) => {
     setErrors((prev) => {
@@ -98,6 +113,8 @@ export default function FamilyBackgroundScreen() {
     const digits = family.parentMobile.replace(/\D/g, "");
     if (!digits) {
       next.parentMobile = "Mobile number is required.";
+    } else if (loginMobile && digits === loginMobile) {
+      next.parentMobile = SAME_AS_LOGIN_MSG;
     } else if (!/^[6-9]\d{9}$/.test(digits)) {
       next.parentMobile = "Enter a valid 10-digit mobile number.";
     }
@@ -166,7 +183,11 @@ export default function FamilyBackgroundScreen() {
     router.push("/(onboarding)/education-career");
   };
 
-  const hasErrors = Object.values(errors).some(Boolean);
+  const activeErrorMessages = Object.values(errors).filter(Boolean);
+  const hasErrors = activeErrorMessages.length > 0;
+  const onlySameNumberError =
+    activeErrorMessages.length === 1 &&
+    errors.parentMobile === SAME_AS_LOGIN_MSG;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -218,11 +239,18 @@ export default function FamilyBackgroundScreen() {
             maxLength={10}
             value={family.parentMobile}
             error={errors.parentMobile}
-            onChangeText={(parentMobile) => {
-              updateFamily({
-                parentMobile: parentMobile.replace(/\D/g, "").slice(0, 10),
-              });
-              clearErrors("parentMobile");
+            onChangeText={(raw) => {
+              const digits = raw.replace(/\D/g, "").slice(0, 10);
+              updateFamily({ parentMobile: digits });
+
+              if (loginMobile && digits.length === 10 && digits === loginMobile) {
+                setErrors((prev) => ({
+                  ...prev,
+                  parentMobile: SAME_AS_LOGIN_MSG,
+                }));
+              } else {
+                clearErrors("parentMobile");
+              }
             }}
           />
 
@@ -370,7 +398,9 @@ export default function FamilyBackgroundScreen() {
       {hasErrors ? (
         <View style={styles.summaryBar}>
           <Text style={styles.summaryText}>
-            Please fill in all required fields marked with *.
+            {onlySameNumberError
+              ? SAME_AS_LOGIN_MSG
+              : "Please fill in all required fields marked with *."}
           </Text>
         </View>
       ) : null}
