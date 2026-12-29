@@ -153,4 +153,25 @@ publicRoutes.get("/blogs/by-slug", async (c) => {
   return c.json({ post: { ...post, tags: safeJsonParse<string[]>(post.tags_json, []) } });
 });
 
+publicRoutes.get("/blog-cover/:filename", async (c) => {
+  const filename = c.req.param("filename");
+  if (!/^[a-f0-9-]+\.(jpg|png|webp)$/i.test(filename)) {
+    return c.json({ error: "Invalid filename" }, 400);
+  }
+
+  const obj = await c.env.MEDIA_BUCKET.get(`blogs/covers/${filename}`);
+  if (!obj) return c.json({ error: "Cover not found" }, 404);
+
+  const ext = filename.split(".").pop()?.toLowerCase();
+  const contentType =
+    ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": contentType,
+      "Cache-Control": "public, max-age=86400",
+    },
+  });
+});
+
 export { publicRoutes };

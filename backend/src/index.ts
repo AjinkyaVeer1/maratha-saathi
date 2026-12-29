@@ -1,8 +1,13 @@
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
 import { handleScheduled } from "./jobs/scheduled";
-import { requireAuth, requireRole } from "./middlewares/auth";
+import {
+  requireActiveAdmin,
+  requireAuth,
+  requirePermission,
+  requireRole,
+} from "./middlewares/auth";
 import { adminContentRoutes } from "./routes/adminContent";
 import { adminOpsRoutes } from "./routes/adminOps";
 import { authRoutes } from "./routes/auth";
@@ -16,6 +21,14 @@ import { publicRoutes } from "./routes/public";
 import type { AppEnv } from "./types/env";
 
 const app = new Hono<AppEnv>();
+
+const guardModule = (moduleKey: string): MiddlewareHandler<AppEnv> => {
+  return (c, next) => {
+    const minLevel =
+      c.req.method === "GET" || c.req.method === "HEAD" ? "View" : "Manage";
+    return requirePermission(moduleKey, minLevel)(c, next);
+  };
+};
 
 app.use("*", secureHeaders());
 app.use("/api/*", async (c, next) => {
@@ -70,12 +83,34 @@ app.route("/api/chat", chatRoutes);
 app.use("/api/payments/*", requireAuth);
 app.route("/api/payments", paymentsRoutes);
 
-// Role-Protected Admin Console APIs
+// Role-Protected Admin Console APIs (verifies active DB status + module RBAC)
 app.use(
   "/api/admin/*",
   requireAuth,
-  requireRole("Super Admin", "Admin", "Support", "Finance")
+  requireRole("Super Admin", "Admin", "Support", "Finance"),
+  requireActiveAdmin
 );
+
+const adminModuleGuards: ReadonlyArray<readonly [string, string]> = [
+  ["/api/admin/members", "usersProfile"],
+  ["/api/admin/deletion-requests", "usersProfile"],
+  ["/api/admin/verification", "verification"],
+  ["/api/admin/reports", "reports"],
+  ["/api/admin/subscriptions", "subscriptionPayment"],
+  ["/api/admin/payments", "subscriptionPayment"],
+  ["/api/admin/plans", "subscriptionPayment"],
+  ["/api/admin/coupons", "subscriptionPayment"],
+  ["/api/admin/notifications", "blogsNotification"],
+  ["/api/admin/blogs", "blogsNotification"],
+  ["/api/admin/content", "blogsNotification"],
+  ["/api/admin/master-data", "masterData"],
+];
+
+for (const [base, key] of adminModuleGuards) {
+  app.use(base, guardModule(key));
+  app.use(`${base}/*`, guardModule(key));
+}
+
 app.route("/api/admin", adminOpsRoutes);
 app.route("/api/admin", adminContentRoutes);
 

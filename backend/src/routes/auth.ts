@@ -100,6 +100,20 @@ authRoutes.post("/otp/send", async (c) => {
     return c.json({ error: "Enter a valid 10-digit Indian mobile number" }, 400);
   }
 
+  const recent = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS cnt FROM otp_codes
+     WHERE mobile = ? AND created_at >= datetime('now', '-10 minutes')`
+  )
+    .bind(mobile)
+    .first<{ cnt: number }>();
+
+  if ((recent?.cnt ?? 0) >= 3) {
+    return c.json(
+      { error: "Too many OTP requests. Please wait 10 minutes before trying again." },
+      429
+    );
+  }
+
   const otp = generateOtp6();
   const codeHash = await sha256Hex(`${mobile}:${otp}:${c.env.JWT_SECRET}`);
   const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
