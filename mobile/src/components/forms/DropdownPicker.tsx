@@ -23,6 +23,7 @@ interface DropdownPickerProps {
   searchPlaceholder?: string;
   maxListHeight?: number;
   emptyText?: string;
+  error?: string;
   containerStyle?: StyleProp<ViewStyle>;
 }
 
@@ -37,6 +38,7 @@ export function DropdownPicker({
   searchPlaceholder = "Search...",
   maxListHeight = 260,
   emptyText = "No matches found",
+  error,
   containerStyle,
 }: DropdownPickerProps) {
   const [open, setOpen] = useState(false);
@@ -78,6 +80,7 @@ export function DropdownPicker({
         style={({ pressed }) => [
           styles.trigger,
           open && styles.triggerOpen,
+          Boolean(error) && !open && styles.triggerError,
           pressed && styles.pressed,
         ]}
       >
@@ -155,6 +158,8 @@ export function DropdownPicker({
           </ScrollView>
         </View>
       ) : null}
+
+      {error && !open ? <Text style={styles.errorText}>{error}</Text> : null}
     </View>
   );
 }
@@ -188,6 +193,9 @@ const styles = StyleSheet.create({
     borderColor: COLORS.textPrimary,
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
+  },
+  triggerError: {
+    borderColor: COLORS.error,
   },
   triggerText: {
     flex: 1,
@@ -251,5 +259,10 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 13,
     color: COLORS.textSecondary,
+  },
+  errorText: {
+    fontSize: 11.5,
+    color: COLORS.error,
+    marginTop: 4,
   },
 });

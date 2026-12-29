@@ -1,9 +1,11 @@
+import { type ComponentRef, type ReactNode, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
@@ -20,19 +22,96 @@ import {
 } from "../../src/constants/options";
 import { COLORS, SPACING } from "../../src/constants/theme";
 import {
+  type EducationData,
   getProfileCopy,
   useOnboardingStore,
 } from "../../src/store/onboardingStore";
 
+type EducationErrors = Partial<Record<keyof EducationData, string>>;
+
+function WheelFieldWithError({
+  error,
+  children,
+}: {
+  error?: string;
+  children: ReactNode;
+}) {
+  return (
+    <View style={styles.fullWidth}>
+      <View style={styles.wheelRow}>{children}</View>
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+    </View>
+  );
+}
+
 export default function EducationCareerScreen() {
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const managedBy = useOnboardingStore((state) => state.managedBy);
   const relation = useOnboardingStore((state) => state.relation);
   const education = useOnboardingStore((state) => state.education);
   const updateEducation = useOnboardingStore((state) => state.updateEducation);
 
+  const [errors, setErrors] = useState<EducationErrors>({});
   const copy = getProfileCopy(managedBy, relation);
 
-  const goNext = () => router.push("/(onboarding)/photos");
+  const clearErrors = (...keys: (keyof EducationData)[]) => {
+    setErrors((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of keys) {
+        if (next[key]) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const validate = (): boolean => {
+    const next: EducationErrors = {};
+
+    if (!education.highestEducation.trim()) {
+      next.highestEducation = "Highest Education is required.";
+    }
+    if (!education.college.trim()) {
+      next.college = "College / University is required.";
+    }
+    if (!education.occupation.trim()) {
+      next.occupation = "Occupation is required.";
+    }
+    if (!education.designation.trim()) {
+      next.designation = "Designation / Role is required.";
+    }
+    if (!education.company.trim()) {
+      next.company = "Company / Organisation is required.";
+    }
+    if (!education.workingCity.trim()) {
+      next.workingCity = "Working in City is required.";
+    }
+    if (!education.annualIncome.trim()) {
+      next.annualIncome = "Annual Income is required.";
+    }
+
+    setErrors(next);
+    if (Object.keys(next).length > 0) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      return false;
+    }
+    return true;
+  };
+
+  const handleContinue = () => {
+    if (!validate()) return;
+    router.push("/(onboarding)/photos");
+  };
+
+  const handleSkip = () => {
+    setErrors({});
+    router.push("/(onboarding)/photos");
+  };
+
+  const hasErrors = Object.values(errors).some(Boolean);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -43,48 +122,65 @@ export default function EducationCareerScreen() {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
           <Text style={styles.title}>{copy.educationTitle}</Text>
 
-          <WheelSelectField
-            label="Highest Education"
-            pickerTitle="Highest Education"
-            required
-            placeholder="Select Highest Education"
-            value={education.highestEducation}
-            options={EDUCATION_OPTIONS}
-            onSelect={(highestEducation) =>
-              updateEducation({ highestEducation })
-            }
-          />
+          <WheelFieldWithError error={errors.highestEducation}>
+            <WheelSelectField
+              label="Highest Education"
+              pickerTitle="Highest Education"
+              required
+              placeholder="Select Highest Education"
+              value={education.highestEducation}
+              options={EDUCATION_OPTIONS}
+              onSelect={(highestEducation) => {
+                updateEducation({ highestEducation });
+                clearErrors("highestEducation");
+              }}
+            />
+          </WheelFieldWithError>
 
           <FormInput
             label="College / University"
             required
             placeholder="e.g. Pune University"
             value={education.college}
-            onChangeText={(college) => updateEducation({ college })}
+            error={errors.college}
+            onChangeText={(college) => {
+              updateEducation({ college });
+              clearErrors("college");
+            }}
           />
 
-          <WheelSelectField
-            label="Occupation"
-            pickerTitle="Occupation"
-            required
-            placeholder="Select Occupation"
-            value={education.occupation}
-            options={OCCUPATION_OPTIONS}
-            onSelect={(occupation) => updateEducation({ occupation })}
-          />
+          <WheelFieldWithError error={errors.occupation}>
+            <WheelSelectField
+              label="Occupation"
+              pickerTitle="Occupation"
+              required
+              placeholder="Select Occupation"
+              value={education.occupation}
+              options={OCCUPATION_OPTIONS}
+              onSelect={(occupation) => {
+                updateEducation({ occupation });
+                clearErrors("occupation");
+              }}
+            />
+          </WheelFieldWithError>
 
           <FormInput
             label="Designation / Role"
             required
             placeholder="e.g. Software Developer"
             value={education.designation}
-            onChangeText={(designation) => updateEducation({ designation })}
+            error={errors.designation}
+            onChangeText={(designation) => {
+              updateEducation({ designation });
+              clearErrors("designation");
+            }}
           />
 
           <FormInput
@@ -92,7 +188,11 @@ export default function EducationCareerScreen() {
             required
             placeholder="e.g. TCS, Pune"
             value={education.company}
-            onChangeText={(company) => updateEducation({ company })}
+            error={errors.company}
+            onChangeText={(company) => {
+              updateEducation({ company });
+              clearErrors("company");
+            }}
           />
 
           <FormInput
@@ -100,26 +200,43 @@ export default function EducationCareerScreen() {
             required
             placeholder="e.g. Pune"
             value={education.workingCity}
-            onChangeText={(workingCity) => updateEducation({ workingCity })}
+            error={errors.workingCity}
+            onChangeText={(workingCity) => {
+              updateEducation({ workingCity });
+              clearErrors("workingCity");
+            }}
           />
 
-          <WheelSelectField
-            label="Annual Income (approx.)"
-            pickerTitle="Annual Income (approx.)"
-            required
-            placeholder="Select Annual Income (approx.)"
-            value={education.annualIncome}
-            options={INCOME_OPTIONS}
-            onSelect={(annualIncome) => updateEducation({ annualIncome })}
-          />
+          <WheelFieldWithError error={errors.annualIncome}>
+            <WheelSelectField
+              label="Annual Income (approx.)"
+              pickerTitle="Annual Income (approx.)"
+              required
+              placeholder="Select Annual Income (approx.)"
+              value={education.annualIncome}
+              options={INCOME_OPTIONS}
+              onSelect={(annualIncome) => {
+                updateEducation({ annualIncome });
+                clearErrors("annualIncome");
+              }}
+            />
+          </WheelFieldWithError>
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {hasErrors ? (
+        <View style={styles.summaryBar}>
+          <Text style={styles.summaryText}>
+            Please fill in all required fields marked with *.
+          </Text>
+        </View>
+      ) : null}
+
       <StepFooter
-        onPrimaryPress={goNext}
+        onPrimaryPress={handleContinue}
         secondaryLabel="I will fill this later"
         secondaryVariant="button"
-        onSecondaryPress={goNext}
+        onSecondaryPress={handleSkip}
       />
     </SafeAreaView>
   );
@@ -145,5 +262,29 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     letterSpacing: -0.3,
     marginBottom: 4,
+  },
+  fullWidth: {
+    width: "100%",
+  },
+  wheelRow: {
+    flexDirection: "row",
+  },
+  errorText: {
+    fontSize: 11.5,
+    color: COLORS.error,
+    marginTop: 4,
+  },
+  summaryBar: {
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  summaryText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
   },
 });

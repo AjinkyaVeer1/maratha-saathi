@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ComponentRef, type ReactNode, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -37,11 +37,56 @@ import {
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
 import { useProfile } from "../../src/context/ProfileContext";
 import {
+  type BasicInfoData,
   getProfileCopy,
   useOnboardingStore,
 } from "../../src/store/onboardingStore";
 
+type BasicInfoErrors = Partial<Record<keyof BasicInfoData, string>>;
+
+function validateDob(dob: string): string | null {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dob.trim());
+  if (!match) return "Please select Date of Birth.";
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return "Please select a valid Date of Birth.";
+  }
+  const today = new Date();
+  let age = today.getFullYear() - year;
+  const monthDiff = today.getMonth() - (month - 1);
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < day)) {
+    age -= 1;
+  }
+  if (age < 18) {
+    return "Age must be at least 18 years.";
+  }
+  return null;
+}
+
+function WheelFieldWithError({
+  error,
+  children,
+}: {
+  error?: string;
+  children: ReactNode;
+}) {
+  return (
+    <View style={styles.fieldCol}>
+      <View style={styles.wheelRow}>{children}</View>
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+    </View>
+  );
+}
+
 export default function BasicInfoScreen() {
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const managedBy = useOnboardingStore((state) => state.managedBy);
   const relation = useOnboardingStore((state) => state.relation);
   const basicInfo = useOnboardingStore((state) => state.basicInfo);
@@ -50,8 +95,110 @@ export default function BasicInfoScreen() {
 
   const [dobOpen, setDobOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
+  const [errors, setErrors] = useState<BasicInfoErrors>({});
 
   const copy = getProfileCopy(managedBy, relation);
+  const disabilityIsYes = basicInfo.physicalDisability === "Yes";
+
+  const clearErrors = (...keys: (keyof BasicInfoData)[]) => {
+    setErrors((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of keys) {
+        if (next[key]) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const validate = (): boolean => {
+    const next: BasicInfoErrors = {};
+
+    if (!basicInfo.fullName.trim()) {
+      next.fullName = "Full Name is required.";
+    }
+    if (!basicInfo.email.trim()) {
+      next.email = "Email is required.";
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(basicInfo.email.trim())) {
+      next.email = "Enter a valid email address.";
+    }
+    if (!basicInfo.dob.trim()) {
+      next.dob = "Date of Birth is required.";
+    } else {
+      const dobErr = validateDob(basicInfo.dob);
+      if (dobErr) next.dob = dobErr;
+    }
+    if (!basicInfo.timeOfBirth.trim()) {
+      next.timeOfBirth = "Time of Birth is required.";
+    }
+    if (!basicInfo.placeOfBirth.trim()) {
+      next.placeOfBirth = "Place of Birth is required.";
+    }
+    if (!basicInfo.subCaste.trim()) {
+      next.subCaste = "Sub Caste is required.";
+    }
+    if (!basicInfo.gender.trim()) {
+      next.gender = "Required.";
+    }
+    if (!basicInfo.maritalStatus.trim()) {
+      next.maritalStatus = "Required.";
+    }
+    if (!basicInfo.height.trim()) {
+      next.height = "Required.";
+    }
+    if (!basicInfo.weight.trim()) {
+      next.weight = "Required.";
+    }
+    if (!basicInfo.bloodGroup.trim()) {
+      next.bloodGroup = "Required.";
+    }
+    if (!basicInfo.complexion.trim()) {
+      next.complexion = "Required.";
+    }
+    if (!basicInfo.physicalDisability.trim()) {
+      next.physicalDisability = "Required.";
+    }
+    if (
+      basicInfo.physicalDisability === "Yes" &&
+      !basicInfo.disabilityDetails.trim()
+    ) {
+      next.disabilityDetails = "Please specify details.";
+    }
+    if (!basicInfo.diet.trim()) {
+      next.diet = "Required.";
+    }
+    if (!basicInfo.spectacles.trim()) {
+      next.spectacles = "Required.";
+    }
+
+    setErrors(next);
+    if (Object.keys(next).length > 0) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      return false;
+    }
+    return true;
+  };
+
+  const handleContinue = () => {
+    if (!validate()) return;
+    if (basicInfo.gender) {
+      updateGender(basicInfo.gender);
+    }
+    router.push("/(onboarding)/address");
+  };
+
+  const handleSkip = () => {
+    setErrors({});
+    if (basicInfo.gender) {
+      updateGender(basicInfo.gender);
+    }
+    router.push("/(onboarding)/address");
+  };
+
+  const hasErrors = Object.values(errors).some(Boolean);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -62,6 +209,7 @@ export default function BasicInfoScreen() {
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -73,7 +221,11 @@ export default function BasicInfoScreen() {
             required
             placeholder="Prathamesh Patil"
             value={basicInfo.fullName}
-            onChangeText={(fullName) => updateBasicInfo({ fullName })}
+            error={errors.fullName}
+            onChangeText={(fullName) => {
+              updateBasicInfo({ fullName });
+              clearErrors("fullName");
+            }}
           />
 
           <FormInput
@@ -83,7 +235,11 @@ export default function BasicInfoScreen() {
             keyboardType="email-address"
             autoCapitalize="none"
             value={basicInfo.email}
-            onChangeText={(email) => updateBasicInfo({ email })}
+            error={errors.email}
+            onChangeText={(email) => {
+              updateBasicInfo({ email });
+              clearErrors("email");
+            }}
           />
 
           <View style={styles.row}>
@@ -97,6 +253,7 @@ export default function BasicInfoScreen() {
                 accessibilityLabel="Select Date of Birth"
                 style={({ pressed }) => [
                   styles.pickerField,
+                  Boolean(errors.dob) && styles.pickerFieldError,
                   pressed && styles.pressed,
                 ]}
               >
@@ -115,6 +272,9 @@ export default function BasicInfoScreen() {
                   color={COLORS.accent}
                 />
               </Pressable>
+              {errors.dob ? (
+                <Text style={styles.errorText}>{errors.dob}</Text>
+              ) : null}
             </View>
 
             <View style={styles.fieldCol}>
@@ -127,6 +287,7 @@ export default function BasicInfoScreen() {
                 accessibilityLabel="Select Time of Birth"
                 style={({ pressed }) => [
                   styles.pickerField,
+                  Boolean(errors.timeOfBirth) && styles.pickerFieldError,
                   pressed && styles.pressed,
                 ]}
               >
@@ -145,6 +306,9 @@ export default function BasicInfoScreen() {
                   color={COLORS.accent}
                 />
               </Pressable>
+              {errors.timeOfBirth ? (
+                <Text style={styles.errorText}>{errors.timeOfBirth}</Text>
+              ) : null}
             </View>
           </View>
 
@@ -156,7 +320,11 @@ export default function BasicInfoScreen() {
             searchPlaceholder="Search Place"
             value={basicInfo.placeOfBirth}
             options={PLACE_OPTIONS}
-            onSelect={(placeOfBirth) => updateBasicInfo({ placeOfBirth })}
+            error={errors.placeOfBirth}
+            onSelect={(placeOfBirth) => {
+              updateBasicInfo({ placeOfBirth });
+              clearErrors("placeOfBirth");
+            }}
           />
 
           <DropdownPicker
@@ -165,124 +333,172 @@ export default function BasicInfoScreen() {
             placeholder="Select Sub Caste"
             value={basicInfo.subCaste}
             options={SUB_CASTE_OPTIONS}
-            onSelect={(subCaste) => updateBasicInfo({ subCaste })}
+            error={errors.subCaste}
+            onSelect={(subCaste) => {
+              updateBasicInfo({ subCaste });
+              clearErrors("subCaste");
+            }}
             maxListHeight={360}
           />
 
           <View style={styles.row}>
-            <WheelSelectField
-              label="Gender"
-              pickerTitle="Select Gender"
-              required
-              placeholder="Select"
-              value={basicInfo.gender}
-              options={GENDER_OPTIONS}
-              onSelect={(gender) => {
-                updateBasicInfo({ gender });
-                updateGender(gender);
-              }}
-            />
-            <WheelSelectField
-              label="Marital Status"
-              pickerTitle="Select Marital Status"
-              required
-              placeholder="Select"
-              value={basicInfo.maritalStatus}
-              options={MARITAL_STATUS_OPTIONS}
-              onSelect={(maritalStatus) => updateBasicInfo({ maritalStatus })}
-            />
+            <WheelFieldWithError error={errors.gender}>
+              <WheelSelectField
+                label="Gender"
+                pickerTitle="Select Gender"
+                required
+                placeholder="Select"
+                value={basicInfo.gender}
+                options={GENDER_OPTIONS}
+                onSelect={(gender) => {
+                  updateBasicInfo({ gender });
+                  updateGender(gender);
+                  clearErrors("gender");
+                }}
+              />
+            </WheelFieldWithError>
+            <WheelFieldWithError error={errors.maritalStatus}>
+              <WheelSelectField
+                label="Marital Status"
+                pickerTitle="Select Marital Status"
+                required
+                placeholder="Select"
+                value={basicInfo.maritalStatus}
+                options={MARITAL_STATUS_OPTIONS}
+                onSelect={(maritalStatus) => {
+                  updateBasicInfo({ maritalStatus });
+                  clearErrors("maritalStatus");
+                }}
+              />
+            </WheelFieldWithError>
           </View>
 
           <View style={styles.row}>
-            <WheelSelectField
-              label="Height"
-              pickerTitle="Select Height"
-              required
-              placeholder="Select"
-              value={basicInfo.height}
-              options={HEIGHT_OPTIONS}
-              onSelect={(height) => updateBasicInfo({ height })}
-            />
-            <WheelSelectField
-              label="Weight"
-              pickerTitle="Select Weight"
-              required
-              placeholder="Select"
-              value={basicInfo.weight}
-              options={WEIGHT_OPTIONS}
-              onSelect={(weight) => updateBasicInfo({ weight })}
-            />
+            <WheelFieldWithError error={errors.height}>
+              <WheelSelectField
+                label="Height"
+                pickerTitle="Select Height"
+                required
+                placeholder="Select"
+                value={basicInfo.height}
+                options={HEIGHT_OPTIONS}
+                onSelect={(height) => {
+                  updateBasicInfo({ height });
+                  clearErrors("height");
+                }}
+              />
+            </WheelFieldWithError>
+            <WheelFieldWithError error={errors.weight}>
+              <WheelSelectField
+                label="Weight"
+                pickerTitle="Select Weight"
+                required
+                placeholder="Select"
+                value={basicInfo.weight}
+                options={WEIGHT_OPTIONS}
+                onSelect={(weight) => {
+                  updateBasicInfo({ weight });
+                  clearErrors("weight");
+                }}
+              />
+            </WheelFieldWithError>
           </View>
 
           <View style={styles.row}>
-            <WheelSelectField
-              label="Blood Group"
-              pickerTitle="Select Blood Group"
-              required
-              placeholder="Select"
-              value={basicInfo.bloodGroup}
-              options={BLOOD_GROUP_OPTIONS}
-              onSelect={(bloodGroup) => updateBasicInfo({ bloodGroup })}
-            />
-            <WheelSelectField
-              label="Complexion"
-              pickerTitle="Select Skin Complexion"
-              required
-              placeholder="Select"
-              value={basicInfo.complexion}
-              options={COMPLEXION_OPTIONS}
-              onSelect={(complexion) => updateBasicInfo({ complexion })}
-            />
+            <WheelFieldWithError error={errors.bloodGroup}>
+              <WheelSelectField
+                label="Blood Group"
+                pickerTitle="Select Blood Group"
+                required
+                placeholder="Select"
+                value={basicInfo.bloodGroup}
+                options={BLOOD_GROUP_OPTIONS}
+                onSelect={(bloodGroup) => {
+                  updateBasicInfo({ bloodGroup });
+                  clearErrors("bloodGroup");
+                }}
+              />
+            </WheelFieldWithError>
+            <WheelFieldWithError error={errors.complexion}>
+              <WheelSelectField
+                label="Complexion"
+                pickerTitle="Select Skin Complexion"
+                required
+                placeholder="Select"
+                value={basicInfo.complexion}
+                options={COMPLEXION_OPTIONS}
+                onSelect={(complexion) => {
+                  updateBasicInfo({ complexion });
+                  clearErrors("complexion");
+                }}
+              />
+            </WheelFieldWithError>
           </View>
 
           <View style={styles.row}>
-            <WheelSelectField
-              label="Physical Disability"
-              pickerTitle="Select Physical Disability"
-              required
-              placeholder="Select"
-              value={basicInfo.physicalDisability}
-              options={YES_NO_OPTIONS}
-              onSelect={(physicalDisability) =>
-                updateBasicInfo({
-                  physicalDisability,
-                  disabilityDetails:
-                    physicalDisability === "No"
-                      ? ""
-                      : basicInfo.disabilityDetails,
-                })
-              }
-            />
+            <WheelFieldWithError error={errors.physicalDisability}>
+              <WheelSelectField
+                label="Physical Disability"
+                pickerTitle="Select Physical Disability"
+                required
+                placeholder="Select"
+                value={basicInfo.physicalDisability}
+                options={YES_NO_OPTIONS}
+                onSelect={(physicalDisability) => {
+                  updateBasicInfo({
+                    physicalDisability,
+                    disabilityDetails:
+                      physicalDisability === "No"
+                        ? ""
+                        : basicInfo.disabilityDetails,
+                  });
+                  clearErrors("physicalDisability", "disabilityDetails");
+                }}
+              />
+            </WheelFieldWithError>
             <FormInput
               label="If Yes, Please Specify"
+              required={disabilityIsYes}
               placeholder="Please Specify"
-              editable={basicInfo.physicalDisability === "Yes"}
+              editable={disabilityIsYes}
               value={basicInfo.disabilityDetails}
-              onChangeText={(disabilityDetails) =>
-                updateBasicInfo({ disabilityDetails })
-              }
+              error={errors.disabilityDetails}
+              onChangeText={(disabilityDetails) => {
+                updateBasicInfo({ disabilityDetails });
+                clearErrors("disabilityDetails");
+              }}
             />
           </View>
 
           <View style={styles.row}>
-            <WheelSelectField
-              label="Diet"
-              pickerTitle="Select Diet"
-              required
-              placeholder="Select"
-              value={basicInfo.diet}
-              options={DIET_OPTIONS}
-              onSelect={(diet) => updateBasicInfo({ diet })}
-            />
-            <WheelSelectField
-              label="Spectacles"
-              pickerTitle="Spectacles"
-              required
-              placeholder="Select"
-              value={basicInfo.spectacles}
-              options={YES_NO_OPTIONS}
-              onSelect={(spectacles) => updateBasicInfo({ spectacles })}
-            />
+            <WheelFieldWithError error={errors.diet}>
+              <WheelSelectField
+                label="Diet"
+                pickerTitle="Select Diet"
+                required
+                placeholder="Select"
+                value={basicInfo.diet}
+                options={DIET_OPTIONS}
+                onSelect={(diet) => {
+                  updateBasicInfo({ diet });
+                  clearErrors("diet");
+                }}
+              />
+            </WheelFieldWithError>
+            <WheelFieldWithError error={errors.spectacles}>
+              <WheelSelectField
+                label="Spectacles"
+                pickerTitle="Spectacles"
+                required
+                placeholder="Select"
+                value={basicInfo.spectacles}
+                options={YES_NO_OPTIONS}
+                onSelect={(spectacles) => {
+                  updateBasicInfo({ spectacles });
+                  clearErrors("spectacles");
+                }}
+              />
+            </WheelFieldWithError>
           </View>
 
           <FormInput
@@ -295,20 +511,29 @@ export default function BasicInfoScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {hasErrors ? (
+        <View style={styles.summaryBar}>
+          <Text style={styles.summaryText}>
+            Please fill in all required fields marked with *.
+          </Text>
+        </View>
+      ) : null}
+
       <StepFooter
-        onPrimaryPress={() => {
-          if (basicInfo.gender) {
-            updateGender(basicInfo.gender);
-          }
-          router.push("/(onboarding)/address");
-        }}
+        onPrimaryPress={handleContinue}
+        secondaryLabel="I will fill this later"
+        secondaryVariant="button"
+        onSecondaryPress={handleSkip}
       />
 
       <DatePickerModal
         visible={dobOpen}
         value={basicInfo.dob}
         onClose={() => setDobOpen(false)}
-        onConfirm={(dob) => updateBasicInfo({ dob })}
+        onConfirm={(dob) => {
+          updateBasicInfo({ dob });
+          clearErrors("dob");
+        }}
         defaultYear={1998}
         maxYear={new Date().getFullYear()}
       />
@@ -317,7 +542,10 @@ export default function BasicInfoScreen() {
         visible={timeOpen}
         value={basicInfo.timeOfBirth}
         onClose={() => setTimeOpen(false)}
-        onConfirm={(timeOfBirth) => updateBasicInfo({ timeOfBirth })}
+        onConfirm={(timeOfBirth) => {
+          updateBasicInfo({ timeOfBirth });
+          clearErrors("timeOfBirth");
+        }}
       />
     </SafeAreaView>
   );
@@ -350,6 +578,10 @@ const styles = StyleSheet.create({
   },
   fieldCol: {
     flex: 1,
+    minWidth: 0,
+  },
+  wheelRow: {
+    flexDirection: "row",
   },
   label: {
     fontSize: 12,
@@ -372,6 +604,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     gap: 6,
   },
+  pickerFieldError: {
+    borderColor: COLORS.error,
+  },
   pickerText: {
     flex: 1,
     fontSize: 14,
@@ -379,6 +614,24 @@ const styles = StyleSheet.create({
   },
   placeholderText: {
     color: COLORS.placeholder,
+  },
+  errorText: {
+    fontSize: 11.5,
+    color: COLORS.error,
+    marginTop: 4,
+  },
+  summaryBar: {
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  summaryText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
   },
   pressed: {
     opacity: 0.85,

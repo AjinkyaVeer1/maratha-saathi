@@ -17,6 +17,7 @@ interface FormInputProps extends TextInputProps {
   label?: string;
   required?: boolean;
   rightIcon?: IconName;
+  error?: string;
   containerStyle?: StyleProp<ViewStyle>;
 }
 
@@ -24,7 +25,9 @@ export function FormInput({
   label,
   required = false,
   rightIcon,
+  error,
   multiline = false,
+  editable = true,
   containerStyle,
   style,
   onFocus,
@@ -46,14 +49,22 @@ export function FormInput({
         style={[
           styles.inputBox,
           multiline && styles.inputBoxMultiline,
-          focused && styles.inputBoxFocused,
+          focused && !error && editable && styles.inputBoxFocused,
+          Boolean(error) && styles.inputBoxError,
+          !editable && styles.inputBoxDisabled,
         ]}
       >
         <TextInput
           placeholderTextColor={COLORS.placeholder}
           multiline={multiline}
+          editable={editable}
           textAlignVertical={multiline ? "top" : "center"}
-          style={[styles.input, multiline && styles.inputMultiline, style]}
+          style={[
+            styles.input,
+            multiline && styles.inputMultiline,
+            !editable && styles.inputDisabled,
+            style,
+          ]}
           onFocus={(e) => {
             setFocused(true);
             onFocus?.(e);
@@ -74,6 +85,8 @@ export function FormInput({
           />
         ) : null}
       </View>
+
+      {error ? <Text style={styles.errorText}>{error}</Text> : null}
     </View>
   );
 }
@@ -109,6 +122,13 @@ const styles = StyleSheet.create({
   inputBoxFocused: {
     borderColor: COLORS.accent,
   },
+  inputBoxError: {
+    borderColor: COLORS.error,
+  },
+  inputBoxDisabled: {
+    backgroundColor: COLORS.background,
+    opacity: 0.72,
+  },
   input: {
     flex: 1,
     fontSize: 14,
@@ -119,7 +139,15 @@ const styles = StyleSheet.create({
     minHeight: 74,
     paddingTop: 0,
   },
+  inputDisabled: {
+    color: COLORS.textSecondary,
+  },
   rightIcon: {
     marginLeft: 8,
+  },
+  errorText: {
+    fontSize: 11.5,
+    color: COLORS.error,
+    marginTop: 4,
   },
 });
