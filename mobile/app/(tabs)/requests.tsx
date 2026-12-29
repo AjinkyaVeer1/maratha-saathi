@@ -41,6 +41,17 @@ export default function RequestsScreen() {
     [requests, activeTab]
   );
 
+  const handleOpenProfile = (item: ConnectionRequest) => {
+    router.push({
+      pathname: "/view-profile",
+      params: {
+        profileId: item.profileId,
+        requestId: item.id,
+        from: "requests",
+      },
+    });
+  };
+
   const renderAvatar = (item: ConnectionRequest) =>
     item.photoUrl ? (
       <Image source={{ uri: item.photoUrl }} style={styles.avatar} />
@@ -139,17 +150,14 @@ export default function RequestsScreen() {
         ) : null}
 
         {visibleRequests.map((item) => {
-          // 14. Accepted — opens 14.4 Request Detail
+          // 14. Accepted — opens the person's profile (contact details accessible inside)
           if (activeTab === "accepted") {
             return (
               <Pressable
                 key={item.id}
-                onPress={() =>
-                  router.push({
-                    pathname: "/request-detail",
-                    params: { requestId: item.id },
-                  })
-                }
+                onPress={() => handleOpenProfile(item)}
+                accessibilityRole="button"
+                accessibilityLabel={`View ${item.name}'s profile`}
                 style={({ pressed }) => [
                   styles.acceptedCard,
                   pressed && styles.pressed,
@@ -176,7 +184,15 @@ export default function RequestsScreen() {
           // 14.1 Received, 14.2 Sent, 14.3 Declined
           return (
             <View key={item.id} style={styles.actionCard}>
-              <View style={styles.actionTopRow}>
+              <Pressable
+                onPress={() => handleOpenProfile(item)}
+                accessibilityRole="button"
+                accessibilityLabel={`View ${item.name}'s profile`}
+                style={({ pressed }) => [
+                  styles.actionTopRow,
+                  pressed && styles.pressed,
+                ]}
+              >
                 {renderAvatar(item)}
                 <View style={styles.actionInfo}>
                   <Text numberOfLines={1} style={styles.cardName}>
@@ -184,7 +200,7 @@ export default function RequestsScreen() {
                   </Text>
                   {renderMetaRow(item)}
                 </View>
-              </View>
+              </Pressable>
 
               {activeTab === "received" ? (
                 <View style={styles.dualButtons}>

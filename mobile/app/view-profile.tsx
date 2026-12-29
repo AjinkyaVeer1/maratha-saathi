@@ -217,10 +217,16 @@ export default function ViewProfileScreen() {
   const isPaidMember = useMatchStore((state) => state.isPaidMember);
   const toggleSaved = useMatchStore((state) => state.toggleSaved);
   const sendConnectRequest = useMatchStore((state) => state.sendConnectRequest);
+  const acceptRequest = useMatchStore((state) => state.acceptRequest);
+  const declineRequest = useMatchStore((state) => state.declineRequest);
+  const acceptAgainRequest = useMatchStore((state) => state.acceptAgainRequest);
 
   const [activeTab, setActiveTab] = useState<ProfileTabKey>("about");
   const [activeSlide, setActiveSlide] = useState(0);
   const [confirmVisible, setConfirmVisible] = useState(false);
+  const [modalMessage, setModalMessage] = useState(
+    "Connection request\nsent successfully!"
+  );
 
   const autoDismissRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -234,16 +240,42 @@ export default function ViewProfileScreen() {
 
   const profileId =
     typeof params.profileId === "string" ? params.profileId : undefined;
+  const requestId =
+    typeof params.requestId === "string" ? params.requestId : undefined;
 
   const profile = useMemo(
     () => profiles.find((item) => item.id === profileId) ?? profiles[0],
     [profiles, profileId]
   );
 
+  const linkedRequest = useMemo(
+    () =>
+      requestId ? requests.find((item) => item.id === requestId) : undefined,
+    [requests, requestId]
+  );
+
   const isOwnProfile =
     params.from === "my-profile" || params.from === "profile";
   const isSaved = profile ? savedIds.includes(profile.id) : false;
-  const openedFromAccepted = params.from === "request-detail";
+  const openedFromRequestDetail = params.from === "request-detail";
+
+  const isAcceptedRequest =
+    !isOwnProfile &&
+    (openedFromRequestDetail || linkedRequest?.status === "accepted");
+  const isReceivedRequest =
+    !isOwnProfile && linkedRequest?.status === "received";
+  const isDeclinedRequest =
+    !isOwnProfile && linkedRequest?.status === "declined";
+  const isSentRequest =
+    !isOwnProfile &&
+    (linkedRequest?.status === "sent" ||
+      (!linkedRequest &&
+        Boolean(
+          profile &&
+            requests.some(
+              (item) => item.profileId === profile.id && item.status === "sent"
+            )
+        )));
 
   const locationConfig = useMemo(
     () => getCountryConfig(address.country) ?? DEFAULT_COUNTRY_CONFIG,
@@ -258,12 +290,6 @@ export default function ViewProfileScreen() {
       address.houseNo ||
       address.postalCode
   );
-
-  const isRequestSent = profile
-    ? requests.some(
-        (item) => item.profileId === profile.id && item.status === "sent"
-      )
-    : false;
 
   const photoSlides = useMemo(
     () => (profile ? buildPhotoSlides(profile) : []),
@@ -313,24 +339,8 @@ export default function ViewProfileScreen() {
     setConfirmVisible(false);
   };
 
-  const handlePrimaryAction = () => {
-    if (!profile) return;
-
-    if (isOwnProfile) {
-      handleOpenEditAddress();
-      return;
-    }
-
-    if (openedFromAccepted) {
-      handleBack();
-      return;
-    }
-
-    if (isRequestSent) {
-      return;
-    }
-
-    sendConnectRequest(profile.id);
+  const showConfirmation = (message: string) => {
+    setModalMessage(message);
     setConfirmVisible(true);
 
     if (autoDismissRef.current) {
@@ -340,6 +350,53 @@ export default function ViewProfileScreen() {
       setConfirmVisible(false);
       autoDismissRef.current = null;
     }, 1800);
+  };
+
+  const handleAcceptLinkedRequest = () => {
+    if (!linkedRequest) return;
+    acceptRequest(linkedRequest.id);
+    showConfirmation("Connection request\naccepted!");
+  };
+
+  const handleDeclineLinkedRequest = () => {
+    if (!linkedRequest) return;
+    declineRequest(linkedRequest.id);
+    handleBack();
+  };
+
+  const handlePrimaryAction = () => {
+    if (!profile) return;
+
+    if (isOwnProfile) {
+      handleOpenEditAddress();
+      return;
+    }
+
+    if (openedFromRequestDetail) {
+      handleBack();
+      return;
+    }
+
+    if (linkedRequest?.status === "accepted") {
+      router.push({
+        pathname: "/request-detail",
+        params: { requestId: linkedRequest.id },
+      });
+      return;
+    }
+
+    if (linkedRequest?.status === "declined") {
+      acceptAgainRequest(linkedRequest.id);
+      showConfirmation("Connection request\naccepted!");
+      return;
+    }
+
+    if (isSentRequest) {
+      return;
+    }
+
+    sendConnectRequest(profile.id);
+    showConfirmation("Connection request\nsent successfully!");
   };
 
   if (!profile) {
@@ -775,16 +832,23 @@ export default function ViewProfileScreen() {
     },
   ];
 
-  const isCtaDisabled = !isOwnProfile && !openedFromAccepted && isRequestSent;
+  const isCtaDisabled =
+    !isOwnProfile &&
+    !isAcceptedRequest &&
+    !isDeclinedRequest &&
+    isSentRequest;
+
   const ctaLabel = isOwnProfile
     ? hasAnyAddress
       ? "Edit Address"
       : "Add Address"
-    : openedFromAccepted
+    : isAcceptedRequest
       ? "View Contact Details"
-      : isRequestSent
-        ? "Connect Request Sent"
-        : "Send Connect Request";
+      : isDeclinedRequest
+        ? "Accept Again"
+        : isSentRequest
+          ? "Connect Request Sent"
+          : "Send Connect Request";
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -1074,19 +1138,48 @@ export default function ViewProfileScreen() {
       </ScrollView>
 
       <View style={styles.footer}>
-        <Pressable
-          onPress={handlePrimaryAction}
-          disabled={isCtaDisabled}
-          accessibilityRole="button"
-          accessibilityLabel={ctaLabel}
-          style={({ pressed }) => [
-            styles.ctaBtn,
-            isCtaDisabled && styles.ctaBtnSent,
-            pressed && !isCtaDisabled && styles.pressed,
-          ]}
-        >
-          <Text style={styles.ctaBtnText}>{ctaLabel}</Text>
-        </Pressable>
+        {isReceivedRequest ? (
+          <View style={styles.dualFooterRow}>
+            <Pressable
+              onPress={handleDeclineLinkedRequest}
+              accessibilityRole="button"
+              accessibilityLabel="Decline request"
+              style={({ pressed }) => [
+                styles.outlineFooterBtn,
+                styles.halfFooterBtn,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.outlineFooterBtnText}>Decline</Text>
+            </Pressable>
+            <Pressable
+              onPress={handleAcceptLinkedRequest}
+              accessibilityRole="button"
+              accessibilityLabel="Accept request"
+              style={({ pressed }) => [
+                styles.ctaBtn,
+                styles.halfFooterBtn,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.ctaBtnText}>Accept</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            onPress={handlePrimaryAction}
+            disabled={isCtaDisabled}
+            accessibilityRole="button"
+            accessibilityLabel={ctaLabel}
+            style={({ pressed }) => [
+              styles.ctaBtn,
+              isCtaDisabled && styles.ctaBtnSent,
+              pressed && !isCtaDisabled && styles.pressed,
+            ]}
+          >
+            <Text style={styles.ctaBtnText}>{ctaLabel}</Text>
+          </Pressable>
+        )}
       </View>
 
       <Modal
@@ -1105,9 +1198,7 @@ export default function ViewProfileScreen() {
                 color={COLORS.verifiedText}
               />
             </View>
-            <Text style={styles.modalTitle}>
-              Connection request{"\n"}sent successfully!
-            </Text>
+            <Text style={styles.modalTitle}>{modalMessage}</Text>
           </View>
         </Pressable>
       </Modal>
@@ -1396,6 +1487,27 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
     backgroundColor: COLORS.surface,
+  },
+  dualFooterRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  halfFooterBtn: {
+    flex: 1,
+  },
+  outlineFooterBtn: {
+    height: 48,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  outlineFooterBtnText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: COLORS.textPrimary,
   },
   ctaBtn: {
     height: 48,
