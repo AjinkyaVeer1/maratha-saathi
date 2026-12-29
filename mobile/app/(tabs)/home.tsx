@@ -12,6 +12,7 @@ import { router } from "expo-router";
 import { MatchCard } from "../../src/components/cards/MatchCard";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
 import { useProfile } from "../../src/context/ProfileContext";
+import { AiMatchFab } from "../../src/components/ai/AiMatchFab";
 import {
   type AppliedFilters,
   filterProfiles,
@@ -345,6 +346,8 @@ export default function HomeScreen() {
           </View>
         ) : null}
       </ScrollView>
+
+      <AiMatchFab />
     </SafeAreaView>
   );
 }
@@ -357,7 +360,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: SPACING.md,
     paddingTop: SPACING.sm,
-    paddingBottom: SPACING.lg,
+    paddingBottom: 84,
     gap: 14,
   },
   headerRow: {
