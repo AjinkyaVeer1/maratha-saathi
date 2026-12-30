@@ -24,7 +24,7 @@ const profileUpdateSchema = z.object({
   drink: z.string().max(40).optional(),
   about: z.string().max(1000).optional(),
   profileFor: z.string().max(40).optional(),
-  familyRelation: z.string().max(40).optional(),
+  familyRelation: z.string().max(40).nullable().optional(),
   address: z.record(z.string(), z.unknown()).optional(),
   family: z.record(z.string(), z.unknown()).optional(),
   onboardingCompleted: z.boolean().optional(),
@@ -122,7 +122,7 @@ profileRoutes.put("/me", async (c) => {
   push("drink", d.drink);
   push("about", d.about?.trim());
   push("profile_for", d.profileFor);
-  push("family_relation", d.familyRelation);
+  push("family_relation", d.familyRelation === null ? null : d.familyRelation?.trim());
   push("address_json", d.address ? JSON.stringify(d.address) : undefined);
   push("family_json", d.family ? JSON.stringify(d.family) : undefined);
   push(

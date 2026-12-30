@@ -12,12 +12,11 @@ const ALLOWED_IMAGE_TYPES = new Set([
   "image/png",
   "image/webp",
 ]);
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
-const MAX_BLOG_COVER_BYTES = 1 * 1024 * 1024; // 1 MB
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_BLOG_COVER_BYTES = 1 * 1024 * 1024;
 
 const mediaRoutes = new Hono<AppEnv>();
 
-// Direct upload for member profile photos (max 3) & KYC PAN image
 mediaRoutes.post("/upload", async (c) => {
   const userId = c.get("userId");
   const role = c.get("role");
@@ -69,17 +68,21 @@ mediaRoutes.post("/upload", async (c) => {
     file.type
   );
 
-  await c.env.DB.prepare(
-    `INSERT INTO member_media (id, member_id, kind, r2_key, content_type, size_bytes)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  )
-    .bind(mediaId, memberId, kind, r2Key, file.type, file.size)
-    .run();
+  try {
+    await c.env.DB.prepare(
+      `INSERT INTO member_media (id, member_id, kind, r2_key, content_type, size_bytes)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(mediaId, memberId, kind, r2Key, file.type, file.size)
+      .run();
+  } catch (err) {
+    await c.env.MEDIA_BUCKET.delete(r2Key).catch(() => {});
+    throw err;
+  }
 
   return c.json({ id: mediaId, key: r2Key, kind }, 201);
 });
 
-// Admin-only blog cover upload (stored outside member_media table)
 mediaRoutes.post("/blog-cover", async (c) => {
   if (c.get("role") === "member") {
     return c.json({ error: "Forbidden" }, 403);
@@ -140,7 +143,6 @@ mediaRoutes.get("/signed-url", async (c) => {
   return c.json({ url, expiresIn: 300 });
 });
 
-// Proxy private object straight from R2 binding (enforces KYC, visibility, and block checks)
 mediaRoutes.get("/object/:id", async (c) => {
   const userId = c.get("userId");
   const isAdmin = c.get("role") !== "member";

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types/env";
-import { logActivity } from "../utils/helpers";
+import { logActivity, safeJsonParse } from "../utils/helpers";
 
 const blockSchema = z.object({
   reason: z.string().max(300).optional(),
@@ -19,21 +19,26 @@ interface MatchRow {
   name: string;
   gender: string;
   age: number | null;
+  height_cm: number | null;
   city: string | null;
   sub_caste: string | null;
+  marital_status: string | null;
+  diet: string | null;
   education: string | null;
   profession: string | null;
+  income_range: string | null;
   plan: string;
   verification_status: string;
   about: string | null;
+  privacy_prefs_json?: string | null;
 }
 
 const matchesRoutes = new Hono<AppEnv>();
 
-async function attachPhotos(
+async function attachPhotosAndPrivacy(
   db: D1Database,
   rows: MatchRow[]
-): Promise<Array<MatchRow & { photoIds: string[] }>> {
+): Promise<Array<Omit<MatchRow, "privacy_prefs_json"> & { photoIds: string[]; photo_visibility: string }>> {
   if (rows.length === 0) return [];
   const placeholders = rows.map(() => "?").join(", ");
   const { results } = await db
@@ -51,7 +56,16 @@ async function attachPhotos(
     arr.push(row.id);
     photoMap.set(row.member_id, arr);
   }
-  return rows.map((r) => ({ ...r, photoIds: photoMap.get(r.id) ?? [] }));
+  return rows.map((r) => {
+    const privacy = safeJsonParse<Record<string, unknown>>(r.privacy_prefs_json, {});
+    const photoVisibility = privacy.photoVisibility === "all" ? "all" : "premium";
+    const { privacy_prefs_json: _ignored, ...rest } = r;
+    return {
+      ...rest,
+      photoIds: photoMap.get(r.id) ?? [],
+      photo_visibility: photoVisibility,
+    };
+  });
 }
 
 matchesRoutes.get("/", async (c) => {
@@ -64,6 +78,9 @@ matchesRoutes.get("/", async (c) => {
   const city = (c.req.query("city") ?? "").trim();
   const plan = (c.req.query("plan") ?? "").trim();
   const education = (c.req.query("education") ?? "").trim();
+  const diet = (c.req.query("diet") ?? "").trim();
+  const maritalStatus = (c.req.query("maritalStatus") ?? "").trim();
+  const subCaste = (c.req.query("subCaste") ?? "").trim();
   const verifiedOnly = c.req.query("verified") === "1";
   const minAge = Number.parseInt(c.req.query("minAge") ?? "", 10);
   const maxAge = Number.parseInt(c.req.query("maxAge") ?? "", 10);
@@ -96,28 +113,14 @@ matchesRoutes.get("/", async (c) => {
   }
   if (education) {
     where.push("LOWER(m.education) LIKE LOWER(?)");
-    binds.push(`%${education}%`);
-  }
-  if (verifiedOnly) {
-    where.push("m.verification_status = 'Verified'");
-  }
-  if (Number.isFinite(minAge)) {
-    where.push("m.age >= ?");
-    binds.push(minAge);
-  }
-  if (Number.isFinite(maxAge)) {
-    where.push("m.age <= ?");
-    binds.push(maxAge);
-  }
-  if (search) {
-    where.push("(LOWER(m.name) LIKE LOWER(?) OR LOWER(m.city) LIKE LOWER(?) OR LOWER(m.profession) LIKE LOWER(?))");
-    const like = `%${search}%`;
+    binds.push(`%${education}\%`); } if (diet) { where.push("LOWER(m.diet) = LOWER(?)"); binds.push(diet); } if (maritalStatus) { where.push("LOWER(m.marital_status) = LOWER(?)"); binds.push(maritalStatus); } if (subCaste) { where.push("LOWER(m.sub_caste) = LOWER(?)"); binds.push(subCaste); } if (verifiedOnly) { where.push("m.verification_status = 'Verified'"); } if (Number.isFinite(minAge)) { where.push("m.age >= ?"); binds.push(minAge); } if (Number.isFinite(maxAge)) { where.push("m.age <= ?"); binds.push(maxAge); } if (search) { where.push("(LOWER(m.name) LIKE LOWER(?) OR LOWER(m.city) LIKE LOWER(?) OR LOWER(m.profession) LIKE LOWER(?))"); const like = `\%${search}%`;
     binds.push(like, like, like);
   }
 
   const { results } = await c.env.DB.prepare(
-    `SELECT m.id, m.name, m.gender, m.age, m.city, m.sub_caste, m.education,
-            m.profession, m.plan, m.verification_status, m.about
+    `SELECT m.id, m.name, m.gender, m.age, m.height_cm, m.city, m.sub_caste,
+            m.marital_status, m.diet, m.education, m.profession, m.income_range,
+            m.plan, m.verification_status, m.about, m.privacy_prefs_json
      FROM members m
      WHERE ${where.join(" AND ")}
      ORDER BY m.verification_status = 'Verified' DESC, m.plan = 'Gold' DESC, m.updated_at DESC
@@ -133,7 +136,7 @@ matchesRoutes.get("/", async (c) => {
     .first<{ total: number }>();
 
   return c.json({
-    matches: await attachPhotos(c.env.DB, results),
+    matches: await attachPhotosAndPrivacy(c.env.DB, results),
     pagination: { page, limit, total: totalRow?.total ?? 0 },
   });
 });
@@ -141,8 +144,9 @@ matchesRoutes.get("/", async (c) => {
 matchesRoutes.get("/saved", async (c) => {
   const userId = c.get("userId");
   const { results } = await c.env.DB.prepare(
-    `SELECT m.id, m.name, m.gender, m.age, m.city, m.sub_caste, m.education,
-            m.profession, m.plan, m.verification_status, m.about
+    `SELECT m.id, m.name, m.gender, m.age, m.height_cm, m.city, m.sub_caste,
+            m.marital_status, m.diet, m.education, m.profession, m.income_range,
+            m.plan, m.verification_status, m.about, m.privacy_prefs_json
      FROM saved_profiles s
      JOIN members m ON m.id = s.target_member_id
      WHERE s.member_id = ? AND COALESCE(m.is_deleted, 0) = 0
@@ -151,7 +155,7 @@ matchesRoutes.get("/saved", async (c) => {
     .bind(userId)
     .all<MatchRow>();
 
-  return c.json({ matches: await attachPhotos(c.env.DB, results) });
+  return c.json({ matches: await attachPhotosAndPrivacy(c.env.DB, results) });
 });
 
 matchesRoutes.post("/saved/:targetId", async (c) => {
@@ -221,8 +225,7 @@ matchesRoutes.post("/report", async (c) => {
   const parsed = reportSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Provide issue and description" }, 400);
 
-  const id = `RPT-${crypto.randomUUID().slice(0, 8)}`;
-  const ticket = `TKT-${Date.now().toString().slice(-5)}`;
+  const id = `RPT-${crypto.randomUUID().slice(0, 8)}`; const ticket = `TKT-${Date.now().toString().slice(-5)}`;
   const reportedMemberId = parsed.data.targetMemberId ?? userId;
 
   await c.env.DB.prepare(
@@ -235,7 +238,7 @@ matchesRoutes.post("/report", async (c) => {
   await logActivity(c.env.DB, {
     actorName: userId,
     actorId: userId,
-    actionText: `Filed report ${ticket}: ${parsed.data.issue}`,
+    actionText: `Filed report ${ticket}:${parsed.data.issue}`,
     targetId: reportedMemberId,
     tone: "red",
   });
@@ -258,7 +261,7 @@ matchesRoutes.get("/:id", async (c) => {
   const member = await c.env.DB.prepare(
     `SELECT id, name, gender, age, dob, city, sub_caste, caste, religion, mother_tongue,
             marital_status, height_cm, education, profession, income_range, diet, smoke,
-            drink, about, plan, verification_status, family_json
+            drink, about, plan, verification_status, family_json, privacy_prefs_json
      FROM members WHERE id = ? AND account_status = 'Active' AND COALESCE(is_deleted, 0) = 0`
   )
     .bind(targetId)
@@ -266,7 +269,7 @@ matchesRoutes.get("/:id", async (c) => {
 
   if (!member) return c.json({ error: "Profile not found" }, 404);
 
-  const [withPhotos] = await attachPhotos(c.env.DB, [member]);
+  const [withPhotos] = await attachPhotosAndPrivacy(c.env.DB, [member]);
   return c.json({ profile: withPhotos });
 });
 

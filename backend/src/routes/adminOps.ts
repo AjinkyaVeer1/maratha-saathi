@@ -336,6 +336,29 @@ adminOpsRoutes.delete("/team/:id", requireRole("Super Admin"), async (c) => {
   if (id === c.get("userId")) {
     return c.json({ error: "Cannot delete your own admin account" }, 400);
   }
+
+  const target = await c.env.DB.prepare(
+    `SELECT role, status FROM team_members WHERE id = ?`
+  )
+    .bind(id)
+    .first<{ role: string; status: string }>();
+
+  if (!target) {
+    return c.json({ error: "Team member not found" }, 404);
+  }
+
+  if (target.role === "Super Admin" && target.status === "Active") {
+    const countRow = await c.env.DB.prepare(
+      `SELECT COUNT(*) AS total FROM team_members WHERE role = 'Super Admin' AND status = 'Active' AND id != ?`
+    )
+      .bind(id)
+      .first<{ total: number }>();
+
+    if ((countRow?.total ?? 0) === 0) {
+      return c.json({ error: "Cannot delete the last active Super Admin" }, 400);
+    }
+  }
+
   await c.env.DB.prepare(`DELETE FROM team_members WHERE id = ?`).bind(id).run();
   return c.json({ deleted: true });
 });
@@ -421,10 +444,13 @@ adminOpsRoutes.patch("/deletion-requests/:id", requireRole("Super Admin", "Admin
   const parsed = z.object({ action: z.enum(["approve", "reject"]) }).safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Invalid action" }, 400);
 
-  const reqRow = await c.env.DB.prepare(`SELECT member_id FROM deletion_requests WHERE id = ?`)
+  const reqRow = await c.env.DB.prepare(`SELECT member_id, status FROM deletion_requests WHERE id = ?`)
     .bind(id)
-    .first<{ member_id: string }>();
+    .first<{ member_id: string; status: string }>();
   if (!reqRow) return c.json({ error: "Request not found" }, 404);
+  if (reqRow.status !== "Pending") {
+    return c.json({ error: "Deletion request has already been processed" }, 409);
+  }
 
   const isApprove = parsed.data.action === "approve";
   const stmts = [

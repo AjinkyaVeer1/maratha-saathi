@@ -48,6 +48,19 @@ interestsRoutes.get("/", async (c) => {
            FROM interests_requests i JOIN members m ON m.id = i.receiver_id
            WHERE i.sender_id = ? ORDER BY i.updated_at DESC`;
     binds = [userId];
+  } else if (box === "declined") {
+    sql = `SELECT i.*,
+                  CASE WHEN i.sender_id = ? THEN r.name ELSE s.name END AS peer_name,
+                  CASE WHEN i.sender_id = ? THEN r.age ELSE s.age END AS peer_age,
+                  CASE WHEN i.sender_id = ? THEN r.city ELSE s.city END AS peer_city,
+                  CASE WHEN i.sender_id = ? THEN r.verification_status ELSE s.verification_status END AS peer_verified,
+                  CASE WHEN i.sender_id = ? THEN r.id ELSE s.id END AS peer_id
+           FROM interests_requests i
+           JOIN members s ON s.id = i.sender_id
+           JOIN members r ON r.id = i.receiver_id
+           WHERE (i.sender_id = ? OR i.receiver_id = ?) AND i.status = 'rejected'
+           ORDER BY i.updated_at DESC`;
+    binds = [userId, userId, userId, userId, userId, userId, userId];
   } else if (box === "accepted") {
     sql = `SELECT i.*,
                   CASE WHEN i.sender_id = ? THEN r.name ELSE s.name END AS peer_name,
@@ -146,8 +159,6 @@ interestsRoutes.patch("/:id/respond", async (c) => {
     return c.json({ id: row.id, status: nextStatus, conversationId: null });
   }
 
-  // Note: If you later want only Silver/Gold plans to auto-share phone/email,
-  // check both members' `plan` column here before creating the contact-card messages.
   const { results: contactRows } = await c.env.DB.prepare(
     `SELECT id, name, mobile, email, city, family_relation
      FROM members WHERE id IN (?, ?)`
