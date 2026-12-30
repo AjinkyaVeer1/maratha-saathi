@@ -1,5 +1,13 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ActivityIndicator,
   Alert,
   Image,
   Modal,
@@ -14,25 +22,32 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import Svg, { Path } from "react-native-svg";
 import {
   DEFAULT_COUNTRY_CONFIG,
   getCountryConfig,
 } from "../src/constants/locations";
 import { COLORS, RADIUS, SPACING } from "../src/constants/theme";
+import { type ProfileAddress, useProfile } from "../src/context/ProfileContext";
+import { getProtectedMediaSource } from "../src/services/api";
+import { chatService } from "../src/services/chat.service";
+import { useAuthStore } from "../src/store/authStore";
 import {
-  formatShortLocation,
-  useProfile,
-} from "../src/context/ProfileContext";
-import {
+  formatHeightDisplay,
   type MatchProfile,
   type ProfileExpectations,
   type ProfileFamilyDetails,
   useMatchStore,
 } from "../src/store/matchStore";
+import { useOnboardingStore } from "../src/store/onboardingStore";
 
 type ProfileTabKey = "about" | "family" | "preferences";
+
+type SlideItem =
+  | { kind: "media"; id: string; key: string }
+  | { kind: "local"; uri: string; key: string }
+  | { kind: "empty"; key: string };
 
 const TABS: ReadonlyArray<{ key: ProfileTabKey; label: string }> = [
   { key: "about", label: "About" },
@@ -45,24 +60,15 @@ const DEFAULT_FAMILY: ProfileFamilyDetails = {
   motherName: "Not specified",
   brothers: "Not specified",
   sisters: "Not specified",
-  nativeRegion: "Maharashtra",
+  nativeRegion: "Not specified",
   nativeVillage: "Not specified",
   familyWealth: "Not specified",
   familyRelatives: "Not specified",
 };
 
-const DEFAULT_EXPECTATIONS: ProfileExpectations = {
-  age: "26 to 30 Years",
-  height: "5.5 to 5.10 Feet",
-  diet: "Vegetarian",
-  maritalStatus: "Unmarried",
-  caste: "Maratha",
-  manglik: "No",
-  preferredCountry: "India",
-  preferredCity: "Pune, Mumbai",
-  education: "Graduate / Post Graduate",
-  earning: "₹5–10 Lakh",
-};
+function formatShortLocation(address: ProfileAddress): string {
+  return [address.city, address.state].map((s) => s.trim()).filter(Boolean).join(", ");
+}
 
 function SwastikaIcon({
   size = 17,
@@ -175,14 +181,38 @@ function DetailRow({ icon, label, value }: DetailRowProps) {
   );
 }
 
-function buildPhotoSlides(profile: MatchProfile): Array<string | null> {
-  if (profile.photos && profile.photos.length > 0) {
-    return profile.photos;
+function buildPhotoSlides(
+  profile: MatchProfile,
+  ownLocalPhotos: (string | null)[],
+  ownServerMediaIds: string[],
+  isOwnProfile: boolean
+): SlideItem[] {
+  if (isOwnProfile) {
+    const localItems: SlideItem[] = ownLocalPhotos
+      .filter((u): u is string => Boolean(u))
+      .map((uri, i) => ({ kind: "local", uri, key: `local-${i}` }));
+    if (localItems.length > 0) return localItems;
+    if (ownServerMediaIds.length > 0) {
+      return ownServerMediaIds.map((id) => ({
+        kind: "media",
+        id,
+        key: `own-media-${id}`,
+      }));
+    }
+    return [{ kind: "empty", key: "empty-0" }];
+  }
+
+  if (profile.photoIds && profile.photoIds.length > 0) {
+    return profile.photoIds.map((id) => ({
+      kind: "media",
+      id,
+      key: `media-${id}`,
+    }));
   }
   if (profile.photoUrl) {
-    return [profile.photoUrl, profile.photoUrl, profile.photoUrl];
+    return [{ kind: "local", uri: profile.photoUrl, key: "url-0" }];
   }
-  return [null, null, null];
+  return [{ kind: "empty", key: "empty-0" }];
 }
 
 function buildBirthLine(
@@ -209,12 +239,28 @@ export default function ViewProfileScreen() {
     from?: string;
   }>();
 
-  const { address } = useProfile();
+  const token = useAuthStore((state) => state.token);
+  const authUser = useAuthStore((state) => state.user);
+  const { address, profile: rawOwnProfile, media: ownMedia } = useProfile();
+
+  const ownMemberId = useOnboardingStore((state) => state.memberId);
+  const ownManagedBy = useOnboardingStore((state) => state.managedBy);
+  const ownVerification = useOnboardingStore(
+    (state) => state.verificationStatus
+  );
+  const ownBasicInfo = useOnboardingStore((state) => state.basicInfo);
+  const ownFamily = useOnboardingStore((state) => state.family);
+  const ownEducation = useOnboardingStore((state) => state.education);
+  const ownPhotos = useOnboardingStore((state) => state.photos);
 
   const profiles = useMatchStore((state) => state.profiles);
+  const savedProfiles = useMatchStore((state) => state.savedProfiles);
   const savedIds = useMatchStore((state) => state.savedIds);
   const requests = useMatchStore((state) => state.requests);
-  const isPaidMember = useMatchStore((state) => state.isPaidMember);
+  const preferences = useMatchStore((state) => state.preferences);
+  const storePaidMember = useMatchStore((state) => state.isPaidMember);
+  const fetchProfileDetail = useMatchStore((state) => state.fetchProfileDetail);
+  const fetchRequests = useMatchStore((state) => state.fetchRequests);
   const toggleSaved = useMatchStore((state) => state.toggleSaved);
   const sendConnectRequest = useMatchStore((state) => state.sendConnectRequest);
   const acceptRequest = useMatchStore((state) => state.acceptRequest);
@@ -227,6 +273,9 @@ export default function ViewProfileScreen() {
   const [modalMessage, setModalMessage] = useState(
     "Connection request\nsent successfully!"
   );
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [openingContact, setOpeningContact] = useState(false);
+  const [failedKeys, setFailedKeys] = useState<string[]>([]);
 
   const autoDismissRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -243,19 +292,157 @@ export default function ViewProfileScreen() {
   const requestId =
     typeof params.requestId === "string" ? params.requestId : undefined;
 
-  const profile = useMemo(
-    () => profiles.find((item) => item.id === profileId) ?? profiles[0],
-    [profiles, profileId]
-  );
-
-  const linkedRequest = useMemo(
-    () =>
-      requestId ? requests.find((item) => item.id === requestId) : undefined,
-    [requests, requestId]
-  );
-
   const isOwnProfile =
-    params.from === "my-profile" || params.from === "profile";
+    params.from === "my-profile" ||
+    params.from === "profile" ||
+    Boolean(profileId && authUser?.id && profileId === authUser.id);
+
+  const isPaidMember = authUser
+    ? authUser.plan === "Silver" || authUser.plan === "Gold"
+    : storePaidMember;
+
+  useFocusEffect(
+    useCallback(() => {
+      if (isOwnProfile || !profileId) return;
+      let active = true;
+      setLoadingDetail(true);
+      void Promise.all([
+        fetchProfileDetail(profileId),
+        fetchRequests(),
+      ]).finally(() => {
+        if (active) setLoadingDetail(false);
+      });
+      return () => {
+        active = false;
+      };
+    }, [isOwnProfile, profileId, fetchProfileDetail, fetchRequests])
+  );
+
+  const ownServerMediaIds = useMemo(
+    () => ownMedia.filter((m) => m.kind === "photo").map((m) => String(m.id)),
+    [ownMedia]
+  );
+
+  const ownMatchProfile = useMemo<MatchProfile | null>(() => {
+    if (!isOwnProfile) return null;
+    const rawAge =
+      typeof rawOwnProfile?.age === "number" ? rawOwnProfile.age : 0;
+    const id = ownMemberId || authUser?.id || "";
+    const family: ProfileFamilyDetails = {
+      fatherName: ownFamily.fatherName
+        ? `${ownFamily.fatherName}${ownFamily.fatherAlive ? ` (${ownFamily.fatherAlive === "Yes" ? "Alive" : "Passed Away"})` : ""}`
+        : "Not specified",
+      motherName: ownFamily.motherName
+        ? `${ownFamily.motherName}${ownFamily.motherAlive ? ` (${ownFamily.motherAlive === "Yes" ? "Alive" : "Passed Away"})` : ""}`
+        : "Not specified",
+      brothers: ownFamily.brothers
+        ? `${ownFamily.brothers}${ownFamily.marriedBrothers ? `, (${ownFamily.marriedBrothers} Married)` : ""}`
+        : "Not specified",
+      sisters: ownFamily.sisters
+        ? `${ownFamily.sisters}${ownFamily.marriedSisters ? `, (${ownFamily.marriedSisters} Married)` : ""}`
+        : "Not specified",
+      nativeRegion: ownFamily.nativeRegion || "Not specified",
+      nativeVillage: ownFamily.nativeVillage || "Not specified",
+      familyWealth: ownFamily.familyWealth || "Not specified",
+      familyRelatives: ownFamily.familyRelatives || "Not specified",
+    };
+
+    return {
+      id,
+      memberId: id,
+      gender: ownBasicInfo.gender === "Female" ? "Female" : "Male",
+      name:
+        ownBasicInfo.fullName.trim() ||
+        (typeof rawOwnProfile?.name === "string"
+          ? rawOwnProfile.name.trim()
+          : "") ||
+        authUser?.name ||
+        "Member",
+      age: rawAge,
+      heightInches: 0,
+      heightLabel: ownBasicInfo.height,
+      city: address.city,
+      state: address.state,
+      country: address.country,
+      subCaste: ownBasicInfo.subCaste,
+      education: ownEducation.highestEducation,
+      profession: ownEducation.occupation,
+      workCity: ownEducation.workingCity || address.city,
+      earning: ownEducation.annualIncome,
+      diet: ownBasicInfo.diet,
+      maritalStatus: ownBasicInfo.maritalStatus,
+      manglik: "",
+      managedByLabel: ownManagedBy === "family" ? "Family" : "Self",
+      profileCode: id.slice(-4),
+      postedDate: "",
+      verified:
+        ownVerification === "verified" ||
+        authUser?.verificationStatus === "Verified",
+      photoLocked: false,
+      dobLabel: ownBasicInfo.dob || undefined,
+      birthTime: ownBasicInfo.timeOfBirth || undefined,
+      about: ownBasicInfo.about || undefined,
+      jobLocation: ownEducation.company || ownEducation.workingCity || undefined,
+      nativePlace: ownFamily.nativeVillage || ownFamily.nativeRegion || undefined,
+      weightLabel: ownBasicInfo.weight || undefined,
+      bloodGroup: ownBasicInfo.bloodGroup || undefined,
+      complexion: ownBasicInfo.complexion || undefined,
+      physicalDisability: ownBasicInfo.physicalDisability
+        ? ownBasicInfo.physicalDisability === "Yes" &&
+          ownBasicInfo.disabilityDetails
+          ? `Yes - ${ownBasicInfo.disabilityDetails}`
+          : ownBasicInfo.physicalDisability
+        : undefined,
+      spectacles: ownBasicInfo.spectacles || undefined,
+      family,
+      expectations: {
+        age: `${preferences.ageRange[0]} to ${preferences.ageRange[1]} Years`,
+        height: `${formatHeightDisplay(preferences.heightRange[0])} to ${formatHeightDisplay(preferences.heightRange[1])}`,
+        diet: preferences.diet || "Any",
+        maritalStatus: preferences.maritalStatus || "Any",
+        caste: preferences.subCaste || "Any",
+        manglik: preferences.manglik || "Any",
+        preferredCountry: preferences.preferredCountry || "Any",
+        preferredCity: preferences.preferredCity || "Any",
+        education: preferences.education || "Any",
+        earning: preferences.earning || "Any",
+      },
+    };
+  }, [
+    isOwnProfile,
+    rawOwnProfile,
+    ownMemberId,
+    authUser,
+    ownFamily,
+    ownBasicInfo,
+    ownEducation,
+    ownManagedBy,
+    ownVerification,
+    address,
+    preferences,
+  ]);
+
+  const profile = useMemo(() => {
+    if (isOwnProfile) return ownMatchProfile;
+    if (!profileId) return null;
+    return (
+      profiles.find((item) => item.id === profileId) ??
+      savedProfiles.find((item) => item.id === profileId) ??
+      null
+    );
+  }, [isOwnProfile, ownMatchProfile, profileId, profiles, savedProfiles]);
+
+  const linkedRequest = useMemo(() => {
+    if (requestId) {
+      const exact = requests.find((item) => item.id === requestId);
+      if (exact) return exact;
+    }
+    if (profile?.id) {
+      return requests.find((item) => item.profileId === profile.id);
+    }
+    return undefined;
+  }, [requests, requestId, profile?.id]);
+
   const isSaved = profile ? savedIds.includes(profile.id) : false;
   const openedFromRequestDetail = params.from === "request-detail";
 
@@ -266,16 +453,7 @@ export default function ViewProfileScreen() {
     !isOwnProfile && linkedRequest?.status === "received";
   const isDeclinedRequest =
     !isOwnProfile && linkedRequest?.status === "declined";
-  const isSentRequest =
-    !isOwnProfile &&
-    (linkedRequest?.status === "sent" ||
-      (!linkedRequest &&
-        Boolean(
-          profile &&
-            requests.some(
-              (item) => item.profileId === profile.id && item.status === "sent"
-            )
-        )));
+  const isSentRequest = !isOwnProfile && linkedRequest?.status === "sent";
 
   const locationConfig = useMemo(
     () => getCountryConfig(address.country) ?? DEFAULT_COUNTRY_CONFIG,
@@ -292,8 +470,11 @@ export default function ViewProfileScreen() {
   );
 
   const photoSlides = useMemo(
-    () => (profile ? buildPhotoSlides(profile) : []),
-    [profile]
+    () =>
+      profile
+        ? buildPhotoSlides(profile, ownPhotos, ownServerMediaIds, isOwnProfile)
+        : [],
+    [profile, ownPhotos, ownServerMediaIds, isOwnProfile]
   );
 
   const isLocked = Boolean(
@@ -327,7 +508,7 @@ export default function ViewProfileScreen() {
     if (!profile) return;
     Alert.alert(
       "Check Guna Milan",
-      `Kundli / Ashtakoota compatibility matching for ${profile.name} will open here once connected.`
+      `Kundli compatibility for ${profile.name} will appear here once horoscope details and the Guna Milan lookup matrix are configured.`
     );
   };
 
@@ -364,6 +545,29 @@ export default function ViewProfileScreen() {
     handleBack();
   };
 
+  const handleViewContactDetails = async () => {
+    if (!profile || openingContact) return;
+    setOpeningContact(true);
+    try {
+      const res = await chatService.getConversations();
+      const match = res.conversations.find(
+        (c) => String(c.peer_id ?? "") === profile.id
+      );
+      if (match && match.id) {
+        router.push({
+          pathname: "/chat/[conversationId]",
+          params: { conversationId: String(match.id) },
+        });
+      } else {
+        router.push("/(tabs)/chat");
+      }
+    } catch {
+      router.push("/(tabs)/chat");
+    } finally {
+      setOpeningContact(false);
+    }
+  };
+
   const handlePrimaryAction = () => {
     if (!profile) return;
 
@@ -372,16 +576,8 @@ export default function ViewProfileScreen() {
       return;
     }
 
-    if (openedFromRequestDetail) {
-      handleBack();
-      return;
-    }
-
-    if (linkedRequest?.status === "accepted") {
-      router.push({
-        pathname: "/request-detail",
-        params: { requestId: linkedRequest.id },
-      });
+    if (isAcceptedRequest) {
+      void handleViewContactDetails();
       return;
     }
 
@@ -399,6 +595,16 @@ export default function ViewProfileScreen() {
     showConfirmation("Connection request\nsent successfully!");
   };
 
+  if (loadingDetail && !profile) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
+        <View style={styles.emptyWrap}>
+          <ActivityIndicator size="large" color={COLORS.accent} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   if (!profile) {
     return (
       <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -412,21 +618,16 @@ export default function ViewProfileScreen() {
     );
   }
 
-  const memberCode = profile.memberId ?? `MS160${profile.profileCode}`;
-  const heightFeetText = `${formatHeightWithoutUnit(profile.heightLabel)} Feet`;
+  const memberCode = profile.memberId ?? profile.id;
+  const heightFeetText = profile.heightLabel
+    ? `${formatHeightWithoutUnit(profile.heightLabel)} Feet`
+    : "Not specified";
   const family: ProfileFamilyDetails = profile.family ?? {
     ...DEFAULT_FAMILY,
-    nativeRegion: profile.state,
-    nativeVillage: profile.nativePlace ?? profile.city,
+    nativeRegion: profile.state || "Not specified",
+    nativeVillage: profile.nativePlace || profile.city || "Not specified",
   };
-  const expectations: ProfileExpectations = profile.expectations ?? {
-    ...DEFAULT_EXPECTATIONS,
-    diet: profile.diet,
-    maritalStatus: profile.maritalStatus,
-    manglik: profile.manglik,
-    preferredCity: profile.city,
-    earning: profile.earning,
-  };
+  const expectations: ProfileExpectations | null = profile.expectations ?? null;
 
   const aboutDetails: Array<{
     key: string;
@@ -437,7 +638,7 @@ export default function ViewProfileScreen() {
     {
       key: "education",
       label: "Education",
-      value: profile.education,
+      value: profile.education || "Not specified",
       icon: (
         <Ionicons name="school-outline" size={16} color={COLORS.textPrimary} />
       ),
@@ -445,7 +646,7 @@ export default function ViewProfileScreen() {
     {
       key: "profession",
       label: "Profession",
-      value: profile.profession,
+      value: profile.profession || "Not specified",
       icon: (
         <Ionicons
           name="briefcase-outline"
@@ -457,7 +658,7 @@ export default function ViewProfileScreen() {
     {
       key: "jobLocation",
       label: "Job Location",
-      value: profile.jobLocation ?? profile.workCity,
+      value: profile.jobLocation || profile.workCity || "Not specified",
       icon: (
         <Ionicons
           name="location-outline"
@@ -469,7 +670,7 @@ export default function ViewProfileScreen() {
     {
       key: "community",
       label: "Community",
-      value: profile.subCaste,
+      value: profile.subCaste || "Not specified",
       icon: (
         <Ionicons name="people-outline" size={16} color={COLORS.textPrimary} />
       ),
@@ -477,7 +678,7 @@ export default function ViewProfileScreen() {
     {
       key: "nativePlace",
       label: "Native Place",
-      value: profile.nativePlace ?? profile.city,
+      value: profile.nativePlace || profile.city || "Not specified",
       icon: (
         <Ionicons
           name="location-outline"
@@ -489,7 +690,7 @@ export default function ViewProfileScreen() {
     {
       key: "income",
       label: "Annual Income",
-      value: profile.earning,
+      value: profile.earning || "Not specified",
       icon: (
         <MaterialCommunityIcons
           name="currency-inr"
@@ -517,7 +718,7 @@ export default function ViewProfileScreen() {
     {
       key: "maritalStatus",
       label: "Marital Status",
-      value: profile.maritalStatus,
+      value: profile.maritalStatus || "Not specified",
       icon: (
         <Ionicons name="heart-outline" size={16} color={COLORS.textPrimary} />
       ),
@@ -525,7 +726,7 @@ export default function ViewProfileScreen() {
     {
       key: "manglik",
       label: "Manglik",
-      value: profile.manglik,
+      value: profile.manglik || "Not specified",
       icon: (
         <Ionicons name="planet-outline" size={16} color={COLORS.textPrimary} />
       ),
@@ -533,7 +734,7 @@ export default function ViewProfileScreen() {
     {
       key: "diet",
       label: "Diet",
-      value: profile.diet,
+      value: profile.diet || "Not specified",
       icon: (
         <Ionicons
           name="restaurant-outline"
@@ -561,7 +762,7 @@ export default function ViewProfileScreen() {
     {
       key: "disability",
       label: "Physical Disability",
-      value: profile.physicalDisability ?? "No - No Physical Disability",
+      value: profile.physicalDisability ?? "Not specified",
       icon: (
         <Ionicons
           name="accessibility-outline"
@@ -653,7 +854,7 @@ export default function ViewProfileScreen() {
     {
       key: "fatherName",
       label: "Father's Name",
-      value: family.fatherName,
+      value: family.fatherName || "Not specified",
       icon: (
         <Ionicons name="man-outline" size={16} color={COLORS.textPrimary} />
       ),
@@ -661,7 +862,7 @@ export default function ViewProfileScreen() {
     {
       key: "motherName",
       label: "Mother's Name",
-      value: family.motherName,
+      value: family.motherName || "Not specified",
       icon: (
         <Ionicons name="woman-outline" size={16} color={COLORS.textPrimary} />
       ),
@@ -669,7 +870,7 @@ export default function ViewProfileScreen() {
     {
       key: "brothers",
       label: "Brother",
-      value: family.brothers,
+      value: family.brothers || "Not specified",
       icon: (
         <Ionicons name="people-outline" size={16} color={COLORS.textPrimary} />
       ),
@@ -677,7 +878,7 @@ export default function ViewProfileScreen() {
     {
       key: "sisters",
       label: "Sister",
-      value: family.sisters,
+      value: family.sisters || "Not specified",
       icon: (
         <Ionicons name="people-outline" size={16} color={COLORS.textPrimary} />
       ),
@@ -685,7 +886,7 @@ export default function ViewProfileScreen() {
     {
       key: "nativeRegion",
       label: "Family Native Region",
-      value: family.nativeRegion,
+      value: family.nativeRegion || "Not specified",
       icon: (
         <Ionicons
           name="location-outline"
@@ -697,7 +898,7 @@ export default function ViewProfileScreen() {
     {
       key: "nativeVillage",
       label: "Family Native Village/Town",
-      value: family.nativeVillage,
+      value: family.nativeVillage || "Not specified",
       icon: (
         <Ionicons
           name="location-outline"
@@ -709,7 +910,7 @@ export default function ViewProfileScreen() {
     {
       key: "familyWealth",
       label: "Family Wealth",
-      value: family.familyWealth,
+      value: family.familyWealth || "Not specified",
       icon: (
         <MaterialCommunityIcons
           name="currency-inr"
@@ -721,7 +922,7 @@ export default function ViewProfileScreen() {
     {
       key: "familyRelatives",
       label: "Family Relatives",
-      value: family.familyRelatives,
+      value: family.familyRelatives || "Not specified",
       icon: (
         <Ionicons
           name="git-network-outline"
@@ -737,106 +938,137 @@ export default function ViewProfileScreen() {
     label: string;
     value: string;
     icon: ReactNode;
-  }> = [
-    {
-      key: "age",
-      label: "Age",
-      value: expectations.age,
-      icon: (
-        <Ionicons name="person-outline" size={16} color={COLORS.textPrimary} />
-      ),
-    },
-    {
-      key: "height",
-      label: "Height",
-      value: expectations.height,
-      icon: (
-        <Ionicons name="resize-outline" size={16} color={COLORS.textPrimary} />
-      ),
-    },
-    {
-      key: "diet",
-      label: "Diet",
-      value: expectations.diet,
-      icon: (
-        <Ionicons
-          name="restaurant-outline"
-          size={16}
-          color={COLORS.textPrimary}
-        />
-      ),
-    },
-    {
-      key: "maritalStatus",
-      label: "Marital Status",
-      value: expectations.maritalStatus,
-      icon: (
-        <Ionicons name="heart-outline" size={16} color={COLORS.textPrimary} />
-      ),
-    },
-    {
-      key: "caste",
-      label: "Caste",
-      value: expectations.caste,
-      icon: (
-        <Ionicons name="people-outline" size={16} color={COLORS.textPrimary} />
-      ),
-    },
-    {
-      key: "manglik",
-      label: "Manglik",
-      value: expectations.manglik,
-      icon: (
-        <Ionicons name="planet-outline" size={16} color={COLORS.textPrimary} />
-      ),
-    },
-    {
-      key: "preferredCountry",
-      label: "Preferred Country",
-      value: expectations.preferredCountry,
-      icon: (
-        <Ionicons name="globe-outline" size={16} color={COLORS.textPrimary} />
-      ),
-    },
-    {
-      key: "preferredCity",
-      label: "Preferred City",
-      value: expectations.preferredCity,
-      icon: (
-        <Ionicons
-          name="location-outline"
-          size={16}
-          color={COLORS.textPrimary}
-        />
-      ),
-    },
-    {
-      key: "education",
-      label: "Education",
-      value: expectations.education,
-      icon: (
-        <Ionicons name="school-outline" size={16} color={COLORS.textPrimary} />
-      ),
-    },
-    {
-      key: "earning",
-      label: "Earning",
-      value: expectations.earning,
-      icon: (
-        <MaterialCommunityIcons
-          name="currency-inr"
-          size={16}
-          color={COLORS.textPrimary}
-        />
-      ),
-    },
-  ];
+  }> = expectations
+    ? [
+        {
+          key: "age",
+          label: "Age",
+          value: expectations.age,
+          icon: (
+            <Ionicons
+              name="person-outline"
+              size={16}
+              color={COLORS.textPrimary}
+            />
+          ),
+        },
+        {
+          key: "height",
+          label: "Height",
+          value: expectations.height,
+          icon: (
+            <Ionicons
+              name="resize-outline"
+              size={16}
+              color={COLORS.textPrimary}
+            />
+          ),
+        },
+        {
+          key: "diet",
+          label: "Diet",
+          value: expectations.diet,
+          icon: (
+            <Ionicons
+              name="restaurant-outline"
+              size={16}
+              color={COLORS.textPrimary}
+            />
+          ),
+        },
+        {
+          key: "maritalStatus",
+          label: "Marital Status",
+          value: expectations.maritalStatus,
+          icon: (
+            <Ionicons
+              name="heart-outline"
+              size={16}
+              color={COLORS.textPrimary}
+            />
+          ),
+        },
+        {
+          key: "caste",
+          label: "Caste",
+          value: expectations.caste,
+          icon: (
+            <Ionicons
+              name="people-outline"
+              size={16}
+              color={COLORS.textPrimary}
+            />
+          ),
+        },
+        {
+          key: "manglik",
+          label: "Manglik",
+          value: expectations.manglik,
+          icon: (
+            <Ionicons
+              name="planet-outline"
+              size={16}
+              color={COLORS.textPrimary}
+            />
+          ),
+        },
+        {
+          key: "preferredCountry",
+          label: "Preferred Country",
+          value: expectations.preferredCountry,
+          icon: (
+            <Ionicons
+              name="globe-outline"
+              size={16}
+              color={COLORS.textPrimary}
+            />
+          ),
+        },
+        {
+          key: "preferredCity",
+          label: "Preferred City",
+          value: expectations.preferredCity,
+          icon: (
+            <Ionicons
+              name="location-outline"
+              size={16}
+              color={COLORS.textPrimary}
+            />
+          ),
+        },
+        {
+          key: "education",
+          label: "Education",
+          value: expectations.education,
+          icon: (
+            <Ionicons
+              name="school-outline"
+              size={16}
+              color={COLORS.textPrimary}
+            />
+          ),
+        },
+        {
+          key: "earning",
+          label: "Earning",
+          value: expectations.earning,
+          icon: (
+            <MaterialCommunityIcons
+              name="currency-inr"
+              size={16}
+              color={COLORS.textPrimary}
+            />
+          ),
+        },
+      ]
+    : [];
 
   const isCtaDisabled =
-    !isOwnProfile &&
-    !isAcceptedRequest &&
-    !isDeclinedRequest &&
-    isSentRequest;
+    openingContact ||
+    (!isOwnProfile &&
+      !isAcceptedRequest &&
+      !isDeclinedRequest &&
+      isSentRequest);
 
   const ctaLabel = isOwnProfile
     ? hasAnyAddress
@@ -849,6 +1081,11 @@ export default function ViewProfileScreen() {
         : isSentRequest
           ? "Connect Request Sent"
           : "Send Connect Request";
+
+  const birthLine = buildBirthLine(
+    profile,
+    isOwnProfile && shortLocation ? shortLocation : undefined
+  );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -927,42 +1164,69 @@ export default function ViewProfileScreen() {
                 showsHorizontalScrollIndicator={false}
                 onMomentumScrollEnd={handlePhotoScroll}
               >
-                {photoSlides.map((uri, index) => (
-                  <View
-                    key={`${profile.id}-slide-${index}`}
-                    style={[styles.heroSlide, { width, height: heroHeight }]}
-                  >
-                    {uri ? (
-                      <Image
-                        source={{ uri }}
-                        style={styles.heroImage}
-                        resizeMode="cover"
-                      />
-                    ) : (
-                      <View style={styles.heroPlaceholder}>
-                        <View style={styles.heroAvatarCircle}>
-                          <Ionicons
-                            name="person"
-                            size={72}
-                            color={COLORS.pillText}
-                          />
+                {photoSlides.map((slide, index) => {
+                  const hasFailed = failedKeys.includes(slide.key);
+                  const showPlaceholder = slide.kind === "empty" || hasFailed;
+
+                  return (
+                    <View
+                      key={slide.key}
+                      style={[styles.heroSlide, { width, height: heroHeight }]}
+                    >
+                      {!showPlaceholder && slide.kind === "media" ? (
+                        <Image
+                          source={getProtectedMediaSource(slide.id, token)}
+                          style={styles.heroImage}
+                          resizeMode="cover"
+                          onError={() =>
+                            setFailedKeys((prev) =>
+                              prev.includes(slide.key)
+                                ? prev
+                                : [...prev, slide.key]
+                            )
+                          }
+                        />
+                      ) : !showPlaceholder && slide.kind === "local" ? (
+                        <Image
+                          source={{ uri: slide.uri }}
+                          style={styles.heroImage}
+                          resizeMode="cover"
+                          onError={() =>
+                            setFailedKeys((prev) =>
+                              prev.includes(slide.key)
+                                ? prev
+                                : [...prev, slide.key]
+                            )
+                          }
+                        />
+                      ) : (
+                        <View style={styles.heroPlaceholder}>
+                          <View style={styles.heroAvatarCircle}>
+                            <Ionicons
+                              name="person"
+                              size={72}
+                              color={COLORS.pillText}
+                            />
+                          </View>
+                          <Text style={styles.heroSlideHint}>
+                            {photoSlides.length > 1
+                              ? `Photo ${index + 1} of ${photoSlides.length}`
+                              : "No photo added yet"}
+                          </Text>
                         </View>
-                        <Text style={styles.heroSlideHint}>
-                          Photo {index + 1} of {photoSlides.length}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                ))}
+                      )}
+                    </View>
+                  );
+                })}
               </ScrollView>
 
               {photoSlides.length > 1 ? (
                 <View style={styles.dotsRow}>
-                  {photoSlides.map((_, index) => {
+                  {photoSlides.map((slide, index) => {
                     const active = index === activeSlide;
                     return (
                       <View
-                        key={`dot-${index}`}
+                        key={`dot-${slide.key}`}
                         style={[
                           styles.dot,
                           active ? styles.dotActive : styles.dotInactive,
@@ -980,21 +1244,22 @@ export default function ViewProfileScreen() {
           <View style={styles.summaryCard}>
             <View style={styles.metaTopRow}>
               <Text numberOfLines={1} style={styles.managedText}>
-                Managed by {profile.managedByLabel}, DOR - {profile.postedDate}
+                Managed by {profile.managedByLabel}
+                {profile.postedDate ? `, DOR - ${profile.postedDate}` : ""}
               </Text>
-              <Text style={styles.idText}>ID - {memberCode}</Text>
+              {memberCode ? (
+                <Text style={styles.idText}>ID - {memberCode}</Text>
+              ) : null}
             </View>
 
             <Text style={styles.nameHeading}>
-              {profile.name}, {profile.age}
+              {profile.name}
+              {profile.age > 0 ? `, ${profile.age}` : ""}
             </Text>
 
-            <Text style={styles.birthLine}>
-              {buildBirthLine(
-                profile,
-                isOwnProfile && shortLocation ? shortLocation : undefined
-              )}
-            </Text>
+            {birthLine ? (
+              <Text style={styles.birthLine}>{birthLine}</Text>
+            ) : null}
           </View>
 
           <View style={styles.tabBarCard} accessibilityRole="tablist">
@@ -1030,8 +1295,7 @@ export default function ViewProfileScreen() {
               <View style={styles.sectionCard}>
                 <Text style={styles.sectionTitle}>About</Text>
                 <Text style={styles.bioText}>
-                  {profile.about ??
-                    `${profile.profession} based in ${profile.workCity}, belonging to ${profile.subCaste}. Looking for a respectful, family-oriented life partner.`}
+                  {profile.about || "No introduction added yet."}
                 </Text>
               </View>
 
@@ -1122,16 +1386,22 @@ export default function ViewProfileScreen() {
           {activeTab === "preferences" ? (
             <View style={styles.sectionCard}>
               <Text style={styles.sectionTitle}>Expectations</Text>
-              <View style={styles.detailsList}>
-                {expectationRows.map((row) => (
-                  <DetailRow
-                    key={row.key}
-                    icon={row.icon}
-                    label={row.label}
-                    value={row.value}
-                  />
-                ))}
-              </View>
+              {expectationRows.length > 0 ? (
+                <View style={styles.detailsList}>
+                  {expectationRows.map((row) => (
+                    <DetailRow
+                      key={row.key}
+                      icon={row.icon}
+                      label={row.label}
+                      value={row.value}
+                    />
+                  ))}
+                </View>
+              ) : (
+                <Text style={styles.bioText}>
+                  Partner preferences are not available for this profile yet.
+                </Text>
+              )}
             </View>
           ) : null}
         </View>
@@ -1173,11 +1443,15 @@ export default function ViewProfileScreen() {
             accessibilityLabel={ctaLabel}
             style={({ pressed }) => [
               styles.ctaBtn,
-              isCtaDisabled && styles.ctaBtnSent,
+              isSentRequest && !isAcceptedRequest && styles.ctaBtnSent,
               pressed && !isCtaDisabled && styles.pressed,
             ]}
           >
-            <Text style={styles.ctaBtnText}>{ctaLabel}</Text>
+            {openingContact ? (
+              <ActivityIndicator color="#FFFFFF" size="small" />
+            ) : (
+              <Text style={styles.ctaBtnText}>{ctaLabel}</Text>
+            )}
           </Pressable>
         )}
       </View>

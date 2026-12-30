@@ -1,5 +1,6 @@
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,24 +12,31 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useAuth } from "../../src/hooks/useAuth";
 import { useOnboardingStore } from "../../src/store/onboardingStore";
 
 const OTP_LENGTH = 6;
 const RESEND_SECONDS = 28;
 
 export default function OtpScreen() {
-  const params = useLocalSearchParams<{ mode?: string; phone?: string }>();
+  const params = useLocalSearchParams<{
+    mode?: string;
+    phone?: string;
+    devOtp?: string;
+  }>();
   const onboardingPhone = useOnboardingStore((state) => state.mobileNumber);
+  const { pendingMobile, sendOtp, verifyOtp, submitting, error, setError } =
+    useAuth();
 
-  const isLogin = params.mode === "login";
-  const activePhone =
-    typeof params.phone === "string" && params.phone.length > 0
-      ? params.phone
-      : onboardingPhone;
+  const phoneParam = typeof params.phone === "string" ? params.phone : "";
+  const activePhone = phoneParam || pendingMobile || onboardingPhone;
 
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(""));
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(RESEND_SECONDS);
+  const [devOtp, setDevOtp] = useState(
+    typeof params.devOtp === "string" ? params.devOtp : ""
+  );
 
   const inputsRef = useRef<Array<ComponentRef<typeof TextInput> | null>>([]);
 
@@ -43,13 +51,14 @@ export default function OtpScreen() {
   const maskedPhone =
     activePhone.length >= 4
       ? `+91-******${activePhone.slice(-4)}`
-      : "+91-******8796";
+      : "your mobile number";
 
   const otpCode = digits.join("");
   const isComplete = otpCode.length === OTP_LENGTH;
 
   const handleDigitChange = (text: string, index: number) => {
     const cleaned = text.replace(/\D/g, "");
+    if (error) setError(null);
 
     if (cleaned.length > 1) {
       const next = [...digits];
@@ -80,23 +89,48 @@ export default function OtpScreen() {
     }
   };
 
-  const handleResend = () => {
-    if (secondsLeft > 0) return;
-    // TODO: call backend resend OTP endpoint based on isLogin
-    setSecondsLeft(RESEND_SECONDS);
+  const handleFillDevOtp = () => {
+    if (!/^\d{6}$/.test(devOtp)) return;
+    setDigits(devOtp.split(""));
+    if (error) setError(null);
+    inputsRef.current[OTP_LENGTH - 1]?.focus();
   };
 
-  const handleVerify = () => {
-    if (!isComplete) return;
-
-    if (isLogin) {
-      // TODO: verify otpCode via backend login endpoint and store JWT in authStore
-      router.replace("/(tabs)/home");
+  const handleResend = async () => {
+    if (secondsLeft > 0 || submitting) return;
+    if (!/^[6-9]\d{9}$/.test(activePhone)) {
+      setError("Mobile number is missing. Please go back and try again.");
       return;
     }
 
-    // TODO: verify otpCode via backend signup endpoint
-    router.push("/(onboarding)/basic-info");
+    try {
+      const res = await sendOtp(activePhone);
+      setDevOtp(res.devOtp ?? "");
+      setDigits(Array(OTP_LENGTH).fill(""));
+      setSecondsLeft(RESEND_SECONDS);
+      inputsRef.current[0]?.focus();
+    } catch {
+      // Error message is exposed by useAuth().error
+    }
+  };
+
+  const handleVerify = async () => {
+    if (!isComplete || submitting) return;
+    if (!/^[6-9]\d{9}$/.test(activePhone)) {
+      setError("Mobile number is missing. Please go back and try again.");
+      return;
+    }
+
+    try {
+      const res = await verifyOtp(activePhone, otpCode);
+      if (res.user.onboardingCompleted) {
+        router.replace("/(tabs)/home");
+      } else {
+        router.replace("/(onboarding)/basic-info");
+      }
+    } catch {
+      // Error message is exposed by useAuth().error
+    }
   };
 
   const formattedTime = `0:${secondsLeft.toString().padStart(2, "0")}`;
@@ -110,6 +144,19 @@ export default function OtpScreen() {
         <View style={styles.container}>
           <Text style={styles.title}>Enter OTP</Text>
           <Text style={styles.subtitle}>Sent to {maskedPhone}</Text>
+
+          {devOtp ? (
+            <Pressable
+              onPress={handleFillDevOtp}
+              style={styles.devOtpBox}
+              accessibilityRole="button"
+              accessibilityLabel="Autofill development OTP"
+            >
+              <Text style={styles.devOtpText}>
+                Dev OTP: {devOtp} (tap to fill)
+              </Text>
+            </Pressable>
+          ) : null}
 
           <View style={styles.otpRow}>
             {digits.map((digit, index) => (
@@ -136,17 +183,25 @@ export default function OtpScreen() {
             ))}
           </View>
 
+          {error ? (
+            <Text style={styles.errorText} accessibilityRole="alert">
+              {error}
+            </Text>
+          ) : null}
+
           <View style={styles.resendRow}>
             <Text style={styles.resendLabel}>Didn&apos;t receive?</Text>
             <Pressable
-              onPress={handleResend}
-              disabled={secondsLeft > 0}
+              onPress={() => {
+                void handleResend();
+              }}
+              disabled={secondsLeft > 0 || submitting}
               hitSlop={8}
             >
               <Text
                 style={[
                   styles.resendAction,
-                  secondsLeft === 0 && styles.resendActive,
+                  secondsLeft === 0 && !submitting && styles.resendActive,
                 ]}
               >
                 {secondsLeft > 0 ? `Resend in ${formattedTime}` : "Resend OTP"}
@@ -156,16 +211,22 @@ export default function OtpScreen() {
 
           <View style={styles.footer}>
             <Pressable
-              onPress={handleVerify}
-              disabled={!isComplete}
+              onPress={() => {
+                void handleVerify();
+              }}
+              disabled={!isComplete || submitting}
               accessibilityRole="button"
               style={({ pressed }) => [
                 styles.verifyBtn,
-                !isComplete && styles.verifyBtnDisabled,
-                isComplete && pressed && styles.pressed,
+                (!isComplete || submitting) && styles.verifyBtnDisabled,
+                isComplete && !submitting && pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.verifyBtnText}>Verify &amp; Continue</Text>
+              {submitting ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.verifyBtnText}>Verify &amp; Continue</Text>
+              )}
             </Pressable>
           </View>
         </View>
@@ -199,6 +260,19 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginBottom: SPACING.lg,
   },
+  devOtpBox: {
+    alignSelf: "flex-start",
+    backgroundColor: COLORS.noticeBg,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: SPACING.md,
+  },
+  devOtpText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.accent,
+  },
   otpRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -220,6 +294,12 @@ const styles = StyleSheet.create({
   otpBoxFocused: {
     borderColor: COLORS.accent,
     borderWidth: 1.5,
+  },
+  errorText: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: "#B91C1C",
+    marginBottom: SPACING.sm,
   },
   resendRow: {
     flexDirection: "row",

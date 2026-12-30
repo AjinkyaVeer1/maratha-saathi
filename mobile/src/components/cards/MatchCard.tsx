@@ -1,7 +1,10 @@
+import { useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Circle, Path } from "react-native-svg";
 import { COLORS, RADIUS } from "../../constants/theme";
+import { getProtectedMediaSource } from "../../services/api";
+import { useAuthStore } from "../../store/authStore";
 import type { MatchProfile } from "../../store/matchStore";
 
 interface MatchCardProps {
@@ -45,22 +48,45 @@ export function MatchCard({
   onUpgradePress,
   onCardPress,
 }: MatchCardProps) {
+  const token = useAuthStore((s) => s.token);
+  const [failedPhotoKey, setFailedPhotoKey] = useState<string | null>(null);
+
   const showLockOverlay = profile.photoLocked && !isPaidMember;
+  const mediaId = profile.primaryPhotoId ?? profile.photoIds?.[0] ?? null;
+  const photoKey = mediaId ?? profile.photoUrl ?? "";
+  const imageSource = mediaId
+    ? getProtectedMediaSource(mediaId, token)
+    : profile.photoUrl
+      ? { uri: profile.photoUrl }
+      : null;
+  const showImage = Boolean(imageSource && failedPhotoKey !== photoKey);
+
+  const captionParts = [
+    `Managed by ${profile.managedByLabel}${profile.profileCode ? `, ${profile.profileCode}` : ""}`,
+    profile.postedDate || null,
+  ].filter(Boolean);
+
+  const professionParts = [
+    profile.profession || null,
+    profile.workCity || null,
+    profile.earning ? `Earns ~ ${profile.earning}` : null,
+  ].filter(Boolean);
 
   return (
     <Pressable
       onPress={() => onCardPress?.(profile)}
       accessibilityRole="button"
-      accessibilityLabel={`${profile.name}, ${profile.age}`}
+      accessibilityLabel={`${profile.name}${profile.age ? `, ${profile.age}` : ""}`}
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
     >
       {/* Background photo or styled placeholder */}
-      {profile.photoUrl ? (
+      {showImage && imageSource ? (
         <Image
-          source={{ uri: profile.photoUrl }}
+          source={imageSource}
           style={styles.photo}
           resizeMode="cover"
           blurRadius={showLockOverlay ? 18 : 0}
+          onError={() => setFailedPhotoKey(photoKey)}
         />
       ) : (
         <PortraitPlaceholder locked={showLockOverlay} />
@@ -103,11 +129,13 @@ export function MatchCard({
               <Ionicons name="checkmark" size={13} color="#FFFFFF" />
             </View>
           ) : null}
-          <View style={styles.castePill}>
-            <Text numberOfLines={1} style={styles.castePillText}>
-              {profile.subCaste}
-            </Text>
-          </View>
+          {profile.subCaste ? (
+            <View style={styles.castePill}>
+              <Text numberOfLines={1} style={styles.castePillText}>
+                {profile.subCaste}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         <Pressable
@@ -134,38 +162,46 @@ export function MatchCard({
       {/* Bottom profile metadata */}
       <View style={styles.infoOverlay}>
         <Text numberOfLines={1} style={styles.metaCaption}>
-          Managed by {profile.managedByLabel}, {profile.profileCode} •{" "}
-          {profile.postedDate}
+          {captionParts.join(" • ")}
         </Text>
 
         <Text numberOfLines={1} style={styles.nameText}>
-          {profile.name}, {profile.age}
+          {profile.name}
+          {profile.age > 0 ? `, ${profile.age}` : ""}
         </Text>
 
         <View style={styles.statsRow}>
-          <View style={styles.statItem}>
-            <Ionicons name="resize-outline" size={12} color="#F2EAE7" />
-            <Text style={styles.statText}>{profile.heightLabel}</Text>
-          </View>
+          {profile.heightLabel ? (
+            <View style={styles.statItem}>
+              <Ionicons name="resize-outline" size={12} color="#F2EAE7" />
+              <Text style={styles.statText}>{profile.heightLabel}</Text>
+            </View>
+          ) : null}
 
-          <View style={styles.statItem}>
-            <Ionicons name="location-outline" size={12} color="#F2EAE7" />
-            <Text numberOfLines={1} style={styles.statText}>
-              {profile.city}
-            </Text>
-          </View>
+          {profile.city ? (
+            <View style={styles.statItem}>
+              <Ionicons name="location-outline" size={12} color="#F2EAE7" />
+              <Text numberOfLines={1} style={styles.statText}>
+                {profile.city}
+              </Text>
+            </View>
+          ) : null}
 
-          <View style={[styles.statItem, styles.statItemFlex]}>
-            <Ionicons name="school-outline" size={12} color="#F2EAE7" />
-            <Text numberOfLines={1} style={styles.statText}>
-              {profile.education}
-            </Text>
-          </View>
+          {profile.education ? (
+            <View style={[styles.statItem, styles.statItemFlex]}>
+              <Ionicons name="school-outline" size={12} color="#F2EAE7" />
+              <Text numberOfLines={1} style={styles.statText}>
+                {profile.education}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
-        <Text numberOfLines={1} style={styles.professionText}>
-          {profile.profession} • {profile.workCity} • Earns ~ {profile.earning}
-        </Text>
+        {professionParts.length > 0 ? (
+          <Text numberOfLines={1} style={styles.professionText}>
+            {professionParts.join(" • ")}
+          </Text>
+        ) : null}
       </View>
     </Pressable>
   );

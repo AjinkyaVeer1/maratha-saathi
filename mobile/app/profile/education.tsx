@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -27,23 +28,46 @@ import {
 export default function EditEducationScreen() {
   const education = useOnboardingStore((state) => state.education);
   const updateEducation = useOnboardingStore((state) => state.updateEducation);
+  const saving = useOnboardingStore((state) => state.saving);
+  const syncToBackend = useOnboardingStore((state) => state.syncToBackend);
 
   const [draft, setDraft] = useState<EducationData>({ ...education });
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const patch = (next: Partial<EducationData>) =>
+  const patch = (next: Partial<EducationData>) => {
+    if (saveError) setSaveError(null);
     setDraft((prev) => ({ ...prev, ...next }));
+  };
 
-  const handleSave = () => {
-    // TODO: PATCH /api/profile/education
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/profile/edit");
+    }
+  };
+
+  const handleSave = async () => {
+    if (saving) return;
+    setSaveError(null);
     updateEducation(draft);
-    router.back();
+    try {
+      await syncToBackend();
+      handleBack();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Failed to save education and career details."
+      );
+    }
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={handleBack}
           hitSlop={12}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -120,13 +144,32 @@ export default function EditEducationScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {saveError ? (
+        <View style={styles.errorBar}>
+          <Text style={styles.errorText} accessibilityRole="alert">
+            {saveError}
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.footer}>
         <Pressable
-          onPress={handleSave}
+          onPress={() => {
+            void handleSave();
+          }}
+          disabled={saving}
           accessibilityRole="button"
-          style={({ pressed }) => [styles.saveBtn, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.saveBtn,
+            saving && styles.saveBtnDisabled,
+            !saving && pressed && styles.pressed,
+          ]}
         >
-          <Text style={styles.saveBtnText}>Save</Text>
+          {saving ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={styles.saveBtnText}>Save</Text>
+          )}
         </Pressable>
       </View>
     </SafeAreaView>
@@ -161,6 +204,19 @@ const styles = StyleSheet.create({
     paddingBottom: SPACING.xl,
     gap: 14,
   },
+  errorBar: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  errorText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
+  },
   footer: {
     paddingHorizontal: SPACING.md,
     paddingTop: 12,
@@ -175,6 +231,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
     alignItems: "center",
     justifyContent: "center",
+  },
+  saveBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
   },
   saveBtnText: {
     fontSize: 15,

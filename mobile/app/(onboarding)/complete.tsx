@@ -1,9 +1,18 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import Svg, { Circle, Path } from "react-native-svg";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
+import { useAuthStore } from "../../src/store/authStore";
 import {
   getProfileCompletion,
   useOnboardingStore,
@@ -70,6 +79,9 @@ function SadFaceIcon() {
 }
 
 export default function ProfileCompletionScreen() {
+  const authUser = useAuthStore((state) => state.user);
+  const { profile, media, refreshProfile } = useProfile();
+
   const basicInfo = useOnboardingStore((state) => state.basicInfo);
   const address = useOnboardingStore((state) => state.address);
   const family = useOnboardingStore((state) => state.family);
@@ -78,23 +90,60 @@ export default function ProfileCompletionScreen() {
   const idType = useOnboardingStore((state) => state.idType);
   const idNumber = useOnboardingStore((state) => state.idNumber);
   const idDocument = useOnboardingStore((state) => state.idDocument);
+  const saving = useOnboardingStore((state) => state.saving);
+  const syncToBackend = useOnboardingStore((state) => state.syncToBackend);
+
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const serverPhotos = media.filter((m) => m.kind === "photo");
+  const serverKyc = media.filter((m) => m.kind === "kyc_pan");
+  const backendStatus =
+    typeof profile?.verification_status === "string"
+      ? profile.verification_status
+      : (authUser?.verificationStatus ?? "Not Submitted");
+  const hasSubmittedKyc =
+    backendStatus === "Verified" ||
+    backendStatus === "Pending" ||
+    serverKyc.length > 0;
+
+  const effectivePhotos =
+    !photos.some((uri) => uri !== null) && serverPhotos.length > 0
+      ? ["__server__", ...photos.slice(1)]
+      : photos;
 
   const completion = getProfileCompletion({
     basicInfo,
     address,
     family,
     education,
-    photos,
+    photos: effectivePhotos,
     idType,
-    idNumber,
-    idDocument,
+    idNumber: idNumber || (hasSubmittedKyc ? "SUBMITTED" : ""),
+    idDocument:
+      idDocument ??
+      (hasSubmittedKyc
+        ? { uri: "__server__", name: "kyc", sizeLabel: "Submitted" }
+        : null),
   });
 
-  const handleExploreMatches = () => {
-    router.replace("/(tabs)/home");
+  const handleExploreMatches = async () => {
+    if (saving) return;
+    setSaveError(null);
+    try {
+      await syncToBackend({ complete: true });
+      await refreshProfile().catch(() => {});
+      router.replace("/(tabs)/home");
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Could not finish setup. Please try again."
+      );
+    }
   };
 
   const handleCompleteProfile = () => {
+    if (saving) return;
     router.push(completion.firstIncompleteRoute);
   };
 
@@ -111,26 +160,41 @@ export default function ProfileCompletionScreen() {
         </View>
 
         <View style={styles.footer}>
+          {saveError ? (
+            <Text style={styles.errorText} accessibilityRole="alert">
+              {saveError}
+            </Text>
+          ) : null}
+
           <Pressable
             onPress={handleCompleteProfile}
+            disabled={saving}
             accessibilityRole="button"
             style={({ pressed }) => [
               styles.primaryBtn,
-              pressed && styles.pressed,
+              saving && styles.primaryBtnDisabled,
+              !saving && pressed && styles.pressed,
             ]}
           >
             <Text style={styles.primaryBtnText}>Complete Profile</Text>
           </Pressable>
 
           <Pressable
-            onPress={handleExploreMatches}
+            onPress={() => {
+              void handleExploreMatches();
+            }}
+            disabled={saving}
             accessibilityRole="button"
             style={({ pressed }) => [
               styles.secondaryLink,
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.secondaryLinkText}>Explore Matches</Text>
+            {saving ? (
+              <ActivityIndicator color={COLORS.primary} size="small" />
+            ) : (
+              <Text style={styles.secondaryLinkText}>Explore Matches</Text>
+            )}
           </Pressable>
         </View>
       </SafeAreaView>
@@ -162,15 +226,29 @@ export default function ProfileCompletionScreen() {
       </View>
 
       <View style={styles.footer}>
+        {saveError ? (
+          <Text style={styles.errorText} accessibilityRole="alert">
+            {saveError}
+          </Text>
+        ) : null}
+
         <Pressable
-          onPress={handleExploreMatches}
+          onPress={() => {
+            void handleExploreMatches();
+          }}
+          disabled={saving}
           accessibilityRole="button"
           style={({ pressed }) => [
             styles.primaryBtn,
-            pressed && styles.pressed,
+            saving && styles.primaryBtnDisabled,
+            !saving && pressed && styles.pressed,
           ]}
         >
-          <Text style={styles.primaryBtnText}>Explore Matches</Text>
+          {saving ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={styles.primaryBtnText}>Explore Matches</Text>
+          )}
         </Pressable>
       </View>
     </SafeAreaView>
@@ -230,12 +308,21 @@ const styles = StyleSheet.create({
     paddingBottom: SPACING.lg,
     gap: 10,
   },
+  errorText: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.error,
+    textAlign: "center",
+  },
   primaryBtn: {
     height: 52,
     borderRadius: 10,
     backgroundColor: COLORS.accent,
     alignItems: "center",
     justifyContent: "center",
+  },
+  primaryBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
   },
   primaryBtnText: {
     fontSize: 15,

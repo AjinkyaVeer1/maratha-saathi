@@ -1,4 +1,10 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { COLORS, RADIUS, SPACING } from "../../constants/theme";
@@ -14,11 +20,19 @@ export function StepHeader({
   totalSteps = 6,
   showBack = true,
 }: StepHeaderProps) {
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(tabs)/home");
+    }
+  };
+
   return (
     <View style={styles.header}>
       {showBack ? (
         <Pressable
-          onPress={() => router.back()}
+          onPress={handleBack}
           hitSlop={12}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -26,7 +40,9 @@ export function StepHeader({
         >
           <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
         </Pressable>
-      ) : null}
+      ) : (
+        <View style={styles.backPlaceholder} />
+      )}
 
       <View style={styles.stepPill}>
         <Text style={styles.stepPillText}>
@@ -41,8 +57,10 @@ interface StepFooterProps {
   primaryLabel?: string;
   onPrimaryPress: () => void;
   primaryDisabled?: boolean;
+  primaryLoading?: boolean;
   secondaryLabel?: string;
   secondaryVariant?: "link" | "button";
+  secondaryDisabled?: boolean;
   onSecondaryPress?: () => void;
 }
 
@@ -50,34 +68,45 @@ export function StepFooter({
   primaryLabel = "Save & Continue",
   onPrimaryPress,
   primaryDisabled = false,
+  primaryLoading = false,
   secondaryLabel,
   secondaryVariant = "link",
+  secondaryDisabled = false,
   onSecondaryPress,
 }: StepFooterProps) {
+  const lockPrimary = primaryDisabled || primaryLoading;
+  const lockSecondary = secondaryDisabled || primaryLoading;
+
   return (
     <View style={styles.footer}>
       <Pressable
         onPress={onPrimaryPress}
-        disabled={primaryDisabled}
+        disabled={lockPrimary}
         accessibilityRole="button"
         style={({ pressed }) => [
           styles.primaryBtn,
-          primaryDisabled && styles.primaryBtnDisabled,
-          !primaryDisabled && pressed && styles.pressed,
+          lockPrimary && styles.primaryBtnDisabled,
+          !lockPrimary && pressed && styles.pressed,
         ]}
       >
-        <Text style={styles.primaryBtnText}>{primaryLabel}</Text>
+        {primaryLoading ? (
+          <ActivityIndicator color="#FFFFFF" size="small" />
+        ) : (
+          <Text style={styles.primaryBtnText}>{primaryLabel}</Text>
+        )}
       </Pressable>
 
       {secondaryLabel && onSecondaryPress ? (
         <Pressable
           onPress={onSecondaryPress}
+          disabled={lockSecondary}
           accessibilityRole="button"
           style={({ pressed }) => [
             secondaryVariant === "button"
               ? styles.secondaryBtn
               : styles.secondaryLink,
-            pressed && styles.pressed,
+            lockSecondary && styles.secondaryDisabled,
+            !lockSecondary && pressed && styles.pressed,
           ]}
         >
           <Text style={styles.secondaryText}>{secondaryLabel}</Text>
@@ -154,6 +183,9 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     alignItems: "center",
     justifyContent: "center",
+  },
+  secondaryDisabled: {
+    opacity: 0.55,
   },
   secondaryText: {
     fontSize: 13,

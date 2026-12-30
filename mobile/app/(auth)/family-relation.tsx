@@ -27,6 +27,14 @@ const RELATION_OPTIONS: RelationOption[] = [
 export default function FamilyRelationScreen() {
   const setRelation = useOnboardingStore((state) => state.setRelation);
 
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(auth)/select-profile");
+    }
+  };
+
   const handleSelect = (relation: ProfileRelation) => {
     setRelation(relation);
     router.push("/(auth)/register");
@@ -35,6 +43,16 @@ export default function FamilyRelationScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
       <View style={styles.container}>
+        <Pressable
+          onPress={handleBack}
+          hitSlop={12}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+        >
+          <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
+        </Pressable>
+
         <View style={styles.badge}>
           <Text style={styles.badgeText}>Family Managed Profile</Text>
         </View>
@@ -90,7 +108,14 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.xl,
+    paddingTop: SPACING.sm,
+  },
+  backBtn: {
+    width: 32,
+    height: 32,
+    alignItems: "flex-start",
+    justifyContent: "center",
+    marginBottom: SPACING.md,
   },
   badge: {
     alignSelf: "flex-start",
@@ -152,5 +177,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
     color: COLORS.textPrimary,
+  },
+  pressed: {
+    opacity: 0.85,
   },
 });

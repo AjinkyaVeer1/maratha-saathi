@@ -1,7 +1,19 @@
+import { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import {
   LegalDocumentView,
   type LegalSection,
 } from "../../src/components/ui/LegalDocumentView";
+import { COLORS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
+import { profileService } from "../../src/services/profile.service";
 
 const PRIVACY_SECTIONS: LegalSection[] = [
   {
@@ -279,6 +291,204 @@ const PRIVACY_SECTIONS: LegalSection[] = [
   },
 ];
 
-export default function PrivacyPolicyScreen() {
-  return <LegalDocumentView title="Privacy Policy" sections={PRIVACY_SECTIONS} />;
+function stripTagsAndDecode(input: string): string {
+  return input
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
+
+function parseHtmlToSections(html: string, fallbackTitle: string): LegalSection[] {
+  const sections: LegalSection[] = [];
+  const headingParts = html.split(/<h2[^>]*>([\s\S]*?)<\/h2>/i);
+
+  const pushBlocks = (title: string, bodyHtml: string) => {
+    const blocks: LegalSection["blocks"] = [];
+    const blockRegex = /<(h3|p|ul)[^>]*>([\s\S]*?)<\/\1>/gi;
+    let match: RegExpExecArray | null = blockRegex.exec(bodyHtml);
+
+    while (match !== null) {
+      const tag = match[1].toLowerCase();
+      const inner = match[2];
+      if (tag === "h3") {
+        const text = stripTagsAndDecode(inner);
+        if (text) blocks.push({ type: "subheading", text });
+      } else if (tag === "p") {
+        const text = stripTagsAndDecode(inner);
+        if (text) blocks.push({ type: "paragraph", text });
+      } else if (tag === "ul") {
+        const items: string[] = [];
+        const liRegex = /<li[^>]*>([\s\S]*?)<\/li>/gi;
+        let liMatch: RegExpExecArray | null = liRegex.exec(inner);
+        while (liMatch !== null) {
+          const itemText = stripTagsAndDecode(liMatch[1]);
+          if (itemText) items.push(itemText);
+          liMatch = liRegex.exec(inner);
+        }
+        if (items.length > 0) blocks.push({ type: "bullets", items });
+      }
+      match = blockRegex.exec(bodyHtml);
+    }
+
+    if (blocks.length === 0) {
+      const plain = stripTagsAndDecode(bodyHtml);
+      if (plain) blocks.push({ type: "paragraph", text: plain });
+    }
+    if (blocks.length > 0) {
+      sections.push({ title, blocks });
+    }
+  };
+
+  if (headingParts[0] && stripTagsAndDecode(headingParts[0])) {
+    pushBlocks(fallbackTitle, headingParts[0]);
+  }
+  for (let i = 1; i < headingParts.length; i += 2) {
+    const heading = stripTagsAndDecode(headingParts[i] ?? "") || fallbackTitle;
+    const body = headingParts[i + 1] ?? "";
+    pushBlocks(heading, body);
+  }
+
+  return sections;
+}
+
+export default function PrivacyPolicyScreen() {
+  const { pendingPolicies, acceptPolicy } = useProfile();
+
+  const [title, setTitle] = useState("Privacy Policy");
+  const [meta, setMeta] = useState<string | undefined>(undefined);
+  const [sections, setSections] = useState<LegalSection[]>(PRIVACY_SECTIONS);
+  const [pageInfo, setPageInfo] = useState<{ id: string; version: string } | null>(
+    null
+  );
+  const [accepting, setAccepting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadPage = async () => {
+      const candidates = ["/privacy-policy", "privacy-policy"];
+      for (const slug of candidates) {
+        try {
+          const res = await profileService.getContentBySlug(slug);
+          const page = res.page;
+          if (!active || !page) return;
+          const html =
+            typeof page.content_html === "string" ? page.content_html : "";
+          const parsed = parseHtmlToSections(html, String(page.title ?? "Privacy Policy"));
+          if (parsed.length > 0) {
+            setTitle(String(page.title ?? "Privacy Policy"));
+            setSections(parsed);
+            const parts = [
+              page.version ? `Version ${String(page.version)}` : null,
+              page.effective_from
+                ? `Effective ${String(page.effective_from)}`
+                : null,
+            ].filter(Boolean);
+            setMeta(parts.length > 0 ? parts.join(" • ") : undefined);
+            if (page.id && page.version) {
+              setPageInfo({
+                id: String(page.id),
+                version: String(page.version),
+              });
+            }
+            return;
+          }
+        } catch {
+          // Try next slug candidate or keep static fallback
+        }
+      }
+    };
+
+    void loadPage();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const needsReaccept = Boolean(
+    pageInfo &&
+      pendingPolicies.some(
+        (p) => p.id === pageInfo.id && p.version === pageInfo.version
+      )
+  );
+
+  const handleAccept = async () => {
+    if (!pageInfo || accepting) return;
+    setAccepting(true);
+    try {
+      await acceptPolicy(pageInfo.id, pageInfo.version);
+      Alert.alert("Accepted", "Thank you for accepting the updated policy.");
+    } catch (err) {
+      Alert.alert(
+        "Error",
+        err instanceof Error ? err.message : "Could not record acceptance."
+      );
+    } finally {
+      setAccepting(false);
+    }
+  };
+
+  return (
+    <View style={styles.flex}>
+      <LegalDocumentView title={title} meta={meta} sections={sections} />
+
+      {needsReaccept ? (
+        <View style={styles.acceptBar}>
+          <Pressable
+            onPress={() => {
+              void handleAccept();
+            }}
+            disabled={accepting}
+            accessibilityRole="button"
+            style={({ pressed }) => [
+              styles.acceptBtn,
+              accepting && styles.acceptBtnDisabled,
+              !accepting && pressed && styles.pressed,
+            ]}
+          >
+            {accepting ? (
+              <ActivityIndicator color="#FFFFFF" size="small" />
+            ) : (
+              <Text style={styles.acceptBtnText}>
+                Accept Updated Privacy Policy
+              </Text>
+            )}
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  acceptBar: {
+    paddingHorizontal: SPACING.md,
+    paddingTop: 10,
+    paddingBottom: SPACING.md,
+    backgroundColor: COLORS.surface,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  acceptBtn: {
+    height: 48,
+    borderRadius: 10,
+    backgroundColor: COLORS.accent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  acceptBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
+  },
+  acceptBtnText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#FFFFFF",
+  },
+  pressed: { opacity: 0.85 },
+});

@@ -1,5 +1,6 @@
 import { type ComponentRef, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -58,6 +59,8 @@ export default function AddressScreen() {
   const updateOnboardingAddress = useOnboardingStore(
     (state) => state.updateAddress
   );
+  const saving = useOnboardingStore((state) => state.saving);
+  const syncToBackend = useOnboardingStore((state) => state.syncToBackend);
 
   const [country, setCountry] = useState(address.country);
   const [stateName, setStateName] = useState(address.state);
@@ -79,6 +82,7 @@ export default function AddressScreen() {
 
   const [activePicker, setActivePicker] = useState<ActivePicker>(null);
   const [errors, setErrors] = useState<AddressErrors>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const countryOptions = useMemo(() => getCountryNames(), []);
   const selectedConfig = useMemo(
@@ -95,6 +99,7 @@ export default function AddressScreen() {
   );
 
   const clearErrors = (...keys: AddressFieldErrorKey[]) => {
+    setSaveError(null);
     setErrors((prev) => {
       let changed = false;
       const next = { ...prev };
@@ -219,8 +224,8 @@ export default function AddressScreen() {
     }
   };
 
-  const handleSave = () => {
-    if (!validate()) return;
+  const handleSave = async () => {
+    if (saving || !validate()) return;
 
     const finalCity = city === CITY_OTHER_OPTION ? customCity.trim() : city;
     const payload = {
@@ -242,6 +247,16 @@ export default function AddressScreen() {
       pincode: payload.postalCode,
     });
 
+    setSaveError(null);
+    try {
+      await syncToBackend();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Failed to save address."
+      );
+      return;
+    }
+
     if (from === "profile") {
       if (router.canGoBack()) {
         router.back();
@@ -258,7 +273,9 @@ export default function AddressScreen() {
   };
 
   const handleSkip = () => {
+    if (saving) return;
     setErrors({});
+    setSaveError(null);
     router.push("/family-background");
   };
 
@@ -294,6 +311,8 @@ export default function AddressScreen() {
   };
 
   const hasErrors = Object.values(errors).some(Boolean);
+  const summaryMessage =
+    saveError || (hasErrors ? "Please fill in all required fields marked with *." : null);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -459,34 +478,41 @@ export default function AddressScreen() {
           </View>
         </ScrollView>
 
-        {hasErrors ? (
+        {summaryMessage ? (
           <View style={styles.summaryBar}>
-            <Text style={styles.summaryText}>
-              Please fill in all required fields marked with *.
-            </Text>
+            <Text style={styles.summaryText}>{summaryMessage}</Text>
           </View>
         ) : null}
 
         <View style={styles.footer}>
           <Pressable
-            onPress={handleSave}
+            onPress={() => {
+              void handleSave();
+            }}
+            disabled={saving}
             accessibilityRole="button"
             accessibilityLabel={
               from === "profile" ? "Save Address" : "Save and Continue"
             }
             style={({ pressed }) => [
               styles.saveBtn,
-              pressed && styles.pressed,
+              saving && styles.saveBtnDisabled,
+              !saving && pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.saveBtnText}>
-              {from === "profile" ? "Save" : "Save & Continue"}
-            </Text>
+            {saving ? (
+              <ActivityIndicator color="#FFFFFF" size="small" />
+            ) : (
+              <Text style={styles.saveBtnText}>
+                {from === "profile" ? "Save" : "Save & Continue"}
+              </Text>
+            )}
           </Pressable>
 
           {from !== "profile" ? (
             <Pressable
               onPress={handleSkip}
+              disabled={saving}
               accessibilityRole="button"
               accessibilityLabel="I will fill this later"
               style={({ pressed }) => [
@@ -615,6 +641,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
     alignItems: "center",
     justifyContent: "center",
+  },
+  saveBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
   },
   saveBtnText: {
     fontSize: 14.5,

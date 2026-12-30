@@ -1,4 +1,5 @@
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,23 +12,43 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { FormInput } from "../../src/components/ui/Input";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useAuth } from "../../src/hooks/useAuth";
 import { useOnboardingStore } from "../../src/store/onboardingStore";
 
 export default function MobileNumberScreen() {
   const mobileNumber = useOnboardingStore((state) => state.mobileNumber);
   const setMobileNumber = useOnboardingStore((state) => state.setMobileNumber);
+  const { sendOtp, submitting, error, setError } = useAuth();
 
   const isValid = mobileNumber.length === 10;
 
   const handleChange = (text: string) => {
     const digitsOnly = text.replace(/\D/g, "").slice(0, 10);
     setMobileNumber(digitsOnly);
+    if (error) setError(null);
   };
 
-  const handleSendOtp = () => {
-    if (!isValid) return;
-    // TODO: call backend POST /api/auth/send-otp
-    router.push("/(auth)/otp");
+  const handleSendOtp = async () => {
+    if (!isValid || submitting) return;
+
+    if (!/^[6-9]\d{9}$/.test(mobileNumber)) {
+      setError("Enter a valid 10-digit Indian mobile number.");
+      return;
+    }
+
+    try {
+      const res = await sendOtp(mobileNumber);
+      router.push({
+        pathname: "/(auth)/otp",
+        params: {
+          mode: "signup",
+          phone: mobileNumber,
+          ...(res.devOtp ? { devOtp: res.devOtp } : {}),
+        },
+      });
+    } catch {
+      // Error message is exposed by useAuth().error
+    }
   };
 
   return (
@@ -67,6 +88,12 @@ export default function MobileNumberScreen() {
             />
           </View>
 
+          {error ? (
+            <Text style={styles.errorText} accessibilityRole="alert">
+              {error}
+            </Text>
+          ) : null}
+
           <View style={styles.noticeBox}>
             <Ionicons
               name="shield-outline"
@@ -81,16 +108,22 @@ export default function MobileNumberScreen() {
 
           <View style={styles.footer}>
             <Pressable
-              onPress={handleSendOtp}
-              disabled={!isValid}
+              onPress={() => {
+                void handleSendOtp();
+              }}
+              disabled={!isValid || submitting}
               accessibilityRole="button"
               style={({ pressed }) => [
                 styles.sendBtn,
-                !isValid && styles.sendBtnDisabled,
-                isValid && pressed && styles.pressed,
+                (!isValid || submitting) && styles.sendBtnDisabled,
+                isValid && !submitting && pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.sendBtnText}>Send OTP</Text>
+              {submitting ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.sendBtnText}>Send OTP</Text>
+              )}
             </Pressable>
           </View>
         </View>
@@ -136,6 +169,12 @@ const styles = StyleSheet.create({
   inputRow: {
     height: 48,
     marginBottom: SPACING.md,
+  },
+  errorText: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: "#B91C1C",
+    marginBottom: SPACING.sm,
   },
   noticeBox: {
     flexDirection: "row",

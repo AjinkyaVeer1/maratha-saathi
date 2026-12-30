@@ -1,7 +1,9 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   Image,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,7 +11,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
 import {
   type ConnectionRequest,
@@ -19,12 +21,31 @@ import {
 
 export default function RequestsScreen() {
   const requests = useMatchStore((state) => state.requests);
+  const loadingRequests = useMatchStore((state) => state.loadingRequests);
+  const error = useMatchStore((state) => state.error);
+  const fetchRequests = useMatchStore((state) => state.fetchRequests);
   const acceptRequest = useMatchStore((state) => state.acceptRequest);
   const declineRequest = useMatchStore((state) => state.declineRequest);
   const cancelRequest = useMatchStore((state) => state.cancelRequest);
   const acceptAgainRequest = useMatchStore((state) => state.acceptAgainRequest);
 
   const [activeTab, setActiveTab] = useState<RequestStatus>("accepted");
+  const [refreshing, setRefreshing] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      void fetchRequests();
+    }, [fetchRequests])
+  );
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await fetchRequests();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [fetchRequests]);
 
   const counts = useMemo(
     () => ({
@@ -61,40 +82,50 @@ export default function RequestsScreen() {
       </View>
     );
 
-  const renderMetaRow = (item: ConnectionRequest) => (
-    <View style={styles.metaRow}>
-      <View style={styles.metaItem}>
-        <Ionicons
-          name="resize-outline"
-          size={11}
-          color={COLORS.textSecondary}
-        />
-        <Text style={styles.metaText}>{item.heightLabel}</Text>
-      </View>
+  const renderMetaRow = (item: ConnectionRequest) => {
+    if (!item.heightLabel && !item.city && !item.education) return null;
 
-      <View style={styles.metaItem}>
-        <Ionicons
-          name="location-outline"
-          size={11}
-          color={COLORS.textSecondary}
-        />
-        <Text numberOfLines={1} style={styles.metaText}>
-          {item.city}
-        </Text>
-      </View>
+    return (
+      <View style={styles.metaRow}>
+        {item.heightLabel ? (
+          <View style={styles.metaItem}>
+            <Ionicons
+              name="resize-outline"
+              size={11}
+              color={COLORS.textSecondary}
+            />
+            <Text style={styles.metaText}>{item.heightLabel}</Text>
+          </View>
+        ) : null}
 
-      <View style={[styles.metaItem, styles.metaItemFlex]}>
-        <Ionicons
-          name="school-outline"
-          size={11}
-          color={COLORS.textSecondary}
-        />
-        <Text numberOfLines={1} style={styles.metaText}>
-          {item.education}
-        </Text>
+        {item.city ? (
+          <View style={styles.metaItem}>
+            <Ionicons
+              name="location-outline"
+              size={11}
+              color={COLORS.textSecondary}
+            />
+            <Text numberOfLines={1} style={styles.metaText}>
+              {item.city}
+            </Text>
+          </View>
+        ) : null}
+
+        {item.education ? (
+          <View style={[styles.metaItem, styles.metaItemFlex]}>
+            <Ionicons
+              name="school-outline"
+              size={11}
+              color={COLORS.textSecondary}
+            />
+            <Text numberOfLines={1} style={styles.metaText}>
+              {item.education}
+            </Text>
+          </View>
+        ) : null}
       </View>
-    </View>
-  );
+    );
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
@@ -134,126 +165,156 @@ export default function RequestsScreen() {
         </ScrollView>
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {visibleRequests.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Ionicons
-              name="people-outline"
-              size={30}
-              color={COLORS.placeholder}
+      {error ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{error}</Text>
+          <Pressable
+            onPress={() => {
+              void handleRefresh();
+            }}
+            hitSlop={8}
+          >
+            <Text style={styles.retryText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {loadingRequests && requests.length === 0 ? (
+        <View style={styles.centerState}>
+          <ActivityIndicator size="large" color={COLORS.accent} />
+        </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                void handleRefresh();
+              }}
+              tintColor={COLORS.accent}
             />
-            <Text style={styles.emptyText}>No {activeTab} requests yet.</Text>
-          </View>
-        ) : null}
-
-        {visibleRequests.map((item) => {
-          // 14. Accepted — opens the person's profile (contact details accessible inside)
-          if (activeTab === "accepted") {
-            return (
-              <Pressable
-                key={item.id}
-                onPress={() => handleOpenProfile(item)}
-                accessibilityRole="button"
-                accessibilityLabel={`View ${item.name}'s profile`}
-                style={({ pressed }) => [
-                  styles.acceptedCard,
-                  pressed && styles.pressed,
-                ]}
-              >
-                {renderAvatar(item)}
-                <View style={styles.acceptedBody}>
-                  <Text numberOfLines={1} style={styles.cardName}>
-                    {item.name}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.previewText}>
-                    {item.previewMessage}
-                  </Text>
-                </View>
-                <Ionicons
-                  name="chevron-forward"
-                  size={18}
-                  color={COLORS.textSecondary}
-                />
-              </Pressable>
-            );
           }
+        >
+          {visibleRequests.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Ionicons
+                name="people-outline"
+                size={30}
+                color={COLORS.placeholder}
+              />
+              <Text style={styles.emptyText}>No {activeTab} requests yet.</Text>
+            </View>
+          ) : null}
 
-          // 14.1 Received, 14.2 Sent, 14.3 Declined
-          return (
-            <View key={item.id} style={styles.actionCard}>
-              <Pressable
-                onPress={() => handleOpenProfile(item)}
-                accessibilityRole="button"
-                accessibilityLabel={`View ${item.name}'s profile`}
-                style={({ pressed }) => [
-                  styles.actionTopRow,
-                  pressed && styles.pressed,
-                ]}
-              >
-                {renderAvatar(item)}
-                <View style={styles.actionInfo}>
-                  <Text numberOfLines={1} style={styles.cardName}>
-                    {item.name}, {item.age}
-                  </Text>
-                  {renderMetaRow(item)}
-                </View>
-              </Pressable>
+          {visibleRequests.map((item) => {
+            // 14. Accepted — opens the person's profile (contact details shared automatically in Contacts tab)
+            if (activeTab === "accepted") {
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => handleOpenProfile(item)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${item.name}'s profile`}
+                  style={({ pressed }) => [
+                    styles.acceptedCard,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  {renderAvatar(item)}
+                  <View style={styles.acceptedBody}>
+                    <Text numberOfLines={1} style={styles.cardName}>
+                      {item.name}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.previewText}>
+                      {item.previewMessage}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={18}
+                    color={COLORS.textSecondary}
+                  />
+                </Pressable>
+              );
+            }
 
-              {activeTab === "received" ? (
-                <View style={styles.dualButtons}>
+            // 14.1 Received, 14.2 Sent, 14.3 Declined
+            return (
+              <View key={item.id} style={styles.actionCard}>
+                <Pressable
+                  onPress={() => handleOpenProfile(item)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${item.name}'s profile`}
+                  style={({ pressed }) => [
+                    styles.actionTopRow,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  {renderAvatar(item)}
+                  <View style={styles.actionInfo}>
+                    <Text numberOfLines={1} style={styles.cardName}>
+                      {item.name}
+                      {item.age > 0 ? `, ${item.age}` : ""}
+                    </Text>
+                    {renderMetaRow(item)}
+                  </View>
+                </Pressable>
+
+                {activeTab === "received" ? (
+                  <View style={styles.dualButtons}>
+                    <Pressable
+                      onPress={() => declineRequest(item.id)}
+                      style={({ pressed }) => [
+                        styles.outlineBtn,
+                        styles.halfBtn,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.outlineBtnText}>Decline</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => acceptRequest(item.id)}
+                      style={({ pressed }) => [
+                        styles.solidBtn,
+                        styles.halfBtn,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.solidBtnText}>Accept</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {activeTab === "sent" ? (
                   <Pressable
-                    onPress={() => declineRequest(item.id)}
+                    onPress={() => cancelRequest(item.id)}
                     style={({ pressed }) => [
                       styles.outlineBtn,
-                      styles.halfBtn,
                       pressed && styles.pressed,
                     ]}
                   >
-                    <Text style={styles.outlineBtnText}>Decline</Text>
+                    <Text style={styles.outlineBtnText}>Cancel Request</Text>
                   </Pressable>
+                ) : null}
+
+                {activeTab === "declined" ? (
                   <Pressable
-                    onPress={() => acceptRequest(item.id)}
+                    onPress={() => acceptAgainRequest(item.id)}
                     style={({ pressed }) => [
-                      styles.solidBtn,
-                      styles.halfBtn,
+                      styles.outlineBtn,
                       pressed && styles.pressed,
                     ]}
                   >
-                    <Text style={styles.solidBtnText}>Accept</Text>
+                    <Text style={styles.outlineBtnText}>Accept Again</Text>
                   </Pressable>
-                </View>
-              ) : null}
-
-              {activeTab === "sent" ? (
-                <Pressable
-                  onPress={() => cancelRequest(item.id)}
-                  style={({ pressed }) => [
-                    styles.outlineBtn,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.outlineBtnText}>Cancel Request</Text>
-                </Pressable>
-              ) : null}
-
-              {activeTab === "declined" ? (
-                <Pressable
-                  onPress={() => acceptAgainRequest(item.id)}
-                  style={({ pressed }) => [
-                    styles.outlineBtn,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.outlineBtnText}>Accept Again</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          );
-        })}
-      </ScrollView>
+                ) : null}
+              </View>
+            );
+          })}
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
@@ -300,6 +361,35 @@ const styles = StyleSheet.create({
   },
   pillTextActive: {
     color: "#FFFFFF",
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginHorizontal: SPACING.md,
+    marginBottom: SPACING.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: COLORS.noticeBg,
+    borderWidth: 1,
+    borderColor: COLORS.noticeBorder,
+    borderRadius: RADIUS.sm,
+    gap: 10,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12,
+    color: COLORS.error,
+  },
+  retryText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: COLORS.accent,
+  },
+  centerState: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
   listContent: {
     paddingHorizontal: SPACING.md,

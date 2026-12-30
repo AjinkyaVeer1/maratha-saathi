@@ -11,8 +11,10 @@ export default function AuthLayout() {
     >
       <Stack.Screen name="welcome" />
       <Stack.Screen name="select-profile" />
+      <Stack.Screen name="family-relation" />
       <Stack.Screen name="register" />
       <Stack.Screen name="login" />
+      <Stack.Screen name="otp" />
     </Stack>
   );
 }

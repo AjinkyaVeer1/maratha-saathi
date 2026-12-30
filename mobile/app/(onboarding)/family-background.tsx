@@ -77,8 +77,11 @@ export default function FamilyBackgroundScreen() {
   const mobileNumber = useOnboardingStore((state) => state.mobileNumber);
   const family = useOnboardingStore((state) => state.family);
   const updateFamily = useOnboardingStore((state) => state.updateFamily);
+  const saving = useOnboardingStore((state) => state.saving);
+  const syncToBackend = useOnboardingStore((state) => state.syncToBackend);
 
   const [errors, setErrors] = useState<FamilyErrors>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
   const copy = getProfileCopy(managedBy, relation);
 
   const loginMobile = useMemo(
@@ -87,6 +90,7 @@ export default function FamilyBackgroundScreen() {
   );
 
   const clearErrors = (...keys: (keyof FamilyData)[]) => {
+    setSaveError(null);
     setErrors((prev) => {
       let changed = false;
       const next = { ...prev };
@@ -173,13 +177,23 @@ export default function FamilyBackgroundScreen() {
     return true;
   };
 
-  const handleContinue = () => {
-    if (!validate()) return;
-    router.push("/(onboarding)/education-career");
+  const handleContinue = async () => {
+    if (saving || !validate()) return;
+    setSaveError(null);
+    try {
+      await syncToBackend();
+      router.push("/(onboarding)/education-career");
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Failed to save family details."
+      );
+    }
   };
 
   const handleSkip = () => {
+    if (saving) return;
     setErrors({});
+    setSaveError(null);
     router.push("/(onboarding)/education-career");
   };
 
@@ -188,6 +202,15 @@ export default function FamilyBackgroundScreen() {
   const onlySameNumberError =
     activeErrorMessages.length === 1 &&
     errors.parentMobile === SAME_AS_LOGIN_MSG;
+
+  const summaryMessage = saving
+    ? "Saving..."
+    : saveError ||
+      (hasErrors
+        ? onlySameNumberError
+          ? SAME_AS_LOGIN_MSG
+          : "Please fill in all required fields marked with *."
+        : null);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -380,7 +403,10 @@ export default function FamilyBackgroundScreen() {
             label="Family Wealth"
             placeholder="e.g. Car, Flat, Bungalow, Rented Shops"
             value={family.familyWealth}
-            onChangeText={(familyWealth) => updateFamily({ familyWealth })}
+            onChangeText={(familyWealth) => {
+              updateFamily({ familyWealth });
+              if (saveError) setSaveError(null);
+            }}
           />
 
           <FormInput
@@ -388,25 +414,26 @@ export default function FamilyBackgroundScreen() {
             placeholder="e.g. Bhosale (Mama), Tapkir, More, Patil, etc."
             multiline
             value={family.familyRelatives}
-            onChangeText={(familyRelatives) =>
-              updateFamily({ familyRelatives })
-            }
+            onChangeText={(familyRelatives) => {
+              updateFamily({ familyRelatives });
+              if (saveError) setSaveError(null);
+            }}
           />
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {hasErrors ? (
+      {summaryMessage ? (
         <View style={styles.summaryBar}>
-          <Text style={styles.summaryText}>
-            {onlySameNumberError
-              ? SAME_AS_LOGIN_MSG
-              : "Please fill in all required fields marked with *."}
+          <Text style={[styles.summaryText, saving && styles.savingText]}>
+            {summaryMessage}
           </Text>
         </View>
       ) : null}
 
       <StepFooter
-        onPrimaryPress={handleContinue}
+        onPrimaryPress={() => {
+          void handleContinue();
+        }}
         secondaryLabel="I will fill this later"
         secondaryVariant="button"
         onSecondaryPress={handleSkip}
@@ -480,5 +507,8 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.error,
     textAlign: "center",
+  },
+  savingText: {
+    color: COLORS.textPrimary,
   },
 });

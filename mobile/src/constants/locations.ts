@@ -41,7 +41,7 @@ export const COUNTRY_LOCATIONS: readonly CountryLocationConfig[] = [
     postalError: "Enter a valid 6-digit PINCODE.",
     states: {
       Maharashtra: [
-        "Ahmednagar",
+        "Ahilyanagar",
         "Akola",
         "Alibaug",
         "Amravati",

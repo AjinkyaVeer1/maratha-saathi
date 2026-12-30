@@ -1,7 +1,9 @@
+import { type ReactNode, useCallback, useState } from "react";
 import {
   Alert,
   Image,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,8 +11,13 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
+import { useAuth } from "../../src/hooks/useAuth";
+import { getProtectedMediaSource } from "../../src/services/api";
+import { paymentService } from "../../src/services/payment.service";
+import { useAuthStore } from "../../src/store/authStore";
 import { useMatchStore } from "../../src/store/matchStore";
 import {
   getProfileCompletionPercentage,
@@ -18,11 +25,26 @@ import {
 } from "../../src/store/onboardingStore";
 
 function calculateAgeFromDob(dob: string): number | null {
-  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dob.trim());
-  if (!match) return null;
-  const day = Number(match[1]);
-  const month = Number(match[2]) - 1;
-  const year = Number(match[3]);
+  const trimmed = dob.trim();
+  const dmy = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+
+  let day: number;
+  let month: number;
+  let year: number;
+
+  if (dmy) {
+    day = Number(dmy[1]);
+    month = Number(dmy[2]) - 1;
+    year = Number(dmy[3]);
+  } else if (iso) {
+    year = Number(iso[1]);
+    month = Number(iso[2]) - 1;
+    day = Number(iso[3]);
+  } else {
+    return null;
+  }
+
   const birth = new Date(year, month, day);
   if (
     birth.getFullYear() !== year ||
@@ -40,9 +62,20 @@ function calculateAgeFromDob(dob: string): number | null {
   return age >= 0 ? age : null;
 }
 
+function formatExpiryDate(raw: unknown): string {
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return "";
+  return new Date(ms).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 interface MenuRowProps {
   label: string;
-  renderIcon: () => React.ReactNode;
+  renderIcon: () => ReactNode;
   onPress: () => void;
   showDivider?: boolean;
 }
@@ -76,13 +109,12 @@ function MenuRow({
 }
 
 export default function ProfileTabScreen() {
+  const token = useAuthStore((state) => state.token);
+  const authUser = useAuthStore((state) => state.user);
+  const { refreshUser, logout } = useAuth();
+  const { profile, media, refreshProfile } = useProfile();
+
   const memberId = useOnboardingStore((state) => state.memberId);
-  const verificationStatus = useOnboardingStore(
-    (state) => state.verificationStatus
-  );
-  const setVerificationStatus = useOnboardingStore(
-    (state) => state.setVerificationStatus
-  );
   const basicInfo = useOnboardingStore((state) => state.basicInfo);
   const address = useOnboardingStore((state) => state.address);
   const family = useOnboardingStore((state) => state.family);
@@ -92,51 +124,181 @@ export default function ProfileTabScreen() {
   const idNumber = useOnboardingStore((state) => state.idNumber);
   const idDocument = useOnboardingStore((state) => state.idDocument);
 
-  const isPaidMember = useMatchStore((state) => state.isPaidMember);
-  const activePlan = useMatchStore((state) => state.activePlan);
   const planExpiryLabel = useMatchStore((state) => state.planExpiryLabel);
 
+  const [refreshing, setRefreshing] = useState(false);
+  const [failedAvatarId, setFailedAvatarId] = useState<string | null>(null);
+  const [serverExpiryLabel, setServerExpiryLabel] = useState("");
+  const [latestPayment, setLatestPayment] = useState<Record<
+    string,
+    unknown
+  > | null>(null);
+
+  const loadBillingSummary = useCallback(async () => {
+    if (!useAuthStore.getState().token) return;
+    try {
+      const res = await paymentService.getHistory();
+      setServerExpiryLabel(formatExpiryDate(res.activeSubscription?.expires_at));
+      setLatestPayment(res.payments[0] ?? null);
+    } catch {
+      // Keep last known billing summary on transient failure
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void Promise.all([refreshProfile(), refreshUser(), loadBillingSummary()]);
+    }, [refreshProfile, refreshUser, loadBillingSummary])
+  );
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([refreshProfile(), refreshUser(), loadBillingSummary()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshProfile, refreshUser, loadBillingSummary]);
+
+  const serverPhotos = media.filter((m) => m.kind === "photo");
+  const serverKyc = media.filter((m) => m.kind === "kyc_pan");
+  const firstServerPhotoId = serverPhotos[0]?.id
+    ? String(serverPhotos[0].id)
+    : null;
+  const localMainPhotoUri = photos.find((uri) => uri !== null) ?? null;
+
+  const backendVerificationStatus =
+    typeof profile?.verification_status === "string"
+      ? profile.verification_status
+      : (authUser?.verificationStatus ?? "Not Submitted");
+
+  const isVerified = backendVerificationStatus === "Verified";
+  const isPending = backendVerificationStatus === "Pending";
+
+  const effectivePhotosForPct =
+    !localMainPhotoUri && serverPhotos.length > 0
+      ? ["__server__", ...photos.slice(1)]
+      : photos;
+
+  const hasSubmittedKyc = isVerified || isPending || serverKyc.length > 0;
   const completionPct = getProfileCompletionPercentage({
     basicInfo,
     address,
     family,
     education,
-    photos,
+    photos: effectivePhotosForPct,
     idType,
-    idNumber,
-    idDocument,
+    idNumber: idNumber || (hasSubmittedKyc ? "SUBMITTED" : ""),
+    idDocument:
+      idDocument ??
+      (hasSubmittedKyc
+        ? { uri: "__server__", name: "kyc", sizeLabel: "Submitted" }
+        : null),
   });
 
-  const displayName = basicInfo.fullName.trim() || "Prathamesh Patil";
-  const computedAge = calculateAgeFromDob(basicInfo.dob) ?? 28;
+  const displayMemberId = memberId || authUser?.id || "";
+  const displayName =
+    basicInfo.fullName.trim() ||
+    (typeof profile?.name === "string" ? profile.name.trim() : "") ||
+    authUser?.name?.trim() ||
+    "Member";
+
+  const computedAge =
+    calculateAgeFromDob(basicInfo.dob) ??
+    (typeof profile?.age === "number" && profile.age > 0 ? profile.age : null);
+
   const displayCity =
-    address.city.trim() || education.workingCity.trim() || "Pune";
-  const displayRole = education.designation.trim() || "Software Engineer";
-  const mainPhotoUri = photos.find((uri) => uri !== null) ?? null;
-  const isVerified = verificationStatus === "verified";
+    address.city.trim() ||
+    education.workingCity.trim() ||
+    (typeof profile?.city === "string" ? profile.city.trim() : "");
 
-  const planBadgeLabel = activePlan === "silver" ? "Silver" : "Gold";
-  const planBannerTitle =
-    activePlan === "silver"
-      ? "Silver Plan"
-      : activePlan === "gold"
-        ? "Gold Plan"
-        : "Free Plan";
+  const displayRole =
+    education.designation.trim() ||
+    education.occupation.trim() ||
+    (typeof profile?.profession === "string" ? profile.profession.trim() : "");
 
-  const handleToggleVerificationBadge = () => {
-    const next = isVerified ? "pending" : "verified";
+  const metaLine = [
+    computedAge && computedAge > 0 ? String(computedAge) : null,
+    displayCity || null,
+    displayRole || null,
+  ]
+    .filter(Boolean)
+    .join(" • ");
+
+  const activePlan =
+    authUser?.plan ??
+    (typeof profile?.plan === "string"
+      ? (profile.plan as "Free" | "Silver" | "Gold")
+      : "Free");
+  const isPaidMember = activePlan === "Silver" || activePlan === "Gold";
+  const planBannerTitle = `${activePlan} Plan`;
+  const effectiveExpiryLabel = serverExpiryLabel || planExpiryLabel;
+
+  const kycRejectReason =
+    typeof profile?.kyc_reject_reason === "string" &&
+    profile.kyc_reject_reason.trim()
+      ? profile.kyc_reject_reason.trim()
+      : null;
+
+  const verificationLabel = isVerified
+    ? "Verified"
+    : isPending
+      ? "Pending Manual Verification"
+      : "Not Verified";
+
+  const handleVerificationPress = () => {
+    if (isVerified) {
+      Alert.alert(
+        "ID Verified",
+        "Your identity has been verified by the Maratha Saathi team."
+      );
+      return;
+    }
+
+    if (isPending) {
+      Alert.alert(
+        "Pending Verification",
+        "Your ID document is currently under manual review by our team."
+      );
+      return;
+    }
+
     Alert.alert(
-      "Verification Status",
-      `Preview badge is currently "${
-        isVerified ? "Verified" : "Pending Manual Verification"
-      }".`,
+      "ID Verification",
+      kycRejectReason
+        ? `Previous submission needed re-upload: ${kycRejectReason}`
+        : "Upload your ID document to earn the Verified badge.",
       [
-        { text: "Close", style: "cancel" },
+        { text: "Later", style: "cancel" },
         {
-          text: `Switch to ${isVerified ? "Pending" : "Verified"}`,
-          onPress: () => setVerificationStatus(next),
+          text: "Verify Now",
+          onPress: () => router.push("/profile/id-verification"),
         },
       ]
+    );
+  };
+
+  const handleInvoicePress = () => {
+    if (!latestPayment) {
+      Alert.alert(
+        "Invoice",
+        "GST invoice download will be available once online billing is enabled."
+      );
+      return;
+    }
+    const amountPaise =
+      typeof latestPayment.amount_paise === "number"
+        ? latestPayment.amount_paise
+        : 0;
+    const ref =
+      typeof latestPayment.gateway_ref === "string"
+        ? latestPayment.gateway_ref
+        : String(latestPayment.id ?? "");
+    const dateStr = formatExpiryDate(latestPayment.created_at);
+
+    Alert.alert(
+      "Latest Payment",
+      `Amount: ₹${Math.round(amountPaise / 100)}\nRef: ${ref}${dateStr ? `\nDate: ${dateStr}` : ""}\n\nPDF invoice downloads are coming soon.`
     );
   };
 
@@ -146,30 +308,60 @@ export default function ProfileTabScreen() {
       {
         text: "Logout",
         style: "destructive",
-        onPress: () => router.replace("/(auth)/select-profile"),
+        onPress: () => {
+          void (async () => {
+            useMatchStore.getState().reset();
+            await logout();
+            router.replace("/(auth)/select-profile");
+          })();
+        },
       },
     ]);
   };
+
+  const showServerAvatar = Boolean(
+    !localMainPhotoUri &&
+      firstServerPhotoId &&
+      failedAvatarId !== firstServerPhotoId
+  );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              void handleRefresh();
+            }}
+            tintColor={COLORS.accent}
+          />
+        }
       >
         {/* Top Header */}
         <View style={styles.headerRow}>
           <Text style={styles.title}>My Profile</Text>
-          <Text style={styles.memberId}>ID- {memberId}</Text>
+          {displayMemberId ? (
+            <Text style={styles.memberId}>ID- {displayMemberId}</Text>
+          ) : null}
         </View>
 
         {/* User Info Summary */}
         <View style={styles.summaryRow}>
-          {mainPhotoUri ? (
+          {localMainPhotoUri ? (
             <Image
-              source={{ uri: mainPhotoUri }}
+              source={{ uri: localMainPhotoUri }}
               style={styles.avatar}
               resizeMode="cover"
+            />
+          ) : showServerAvatar && firstServerPhotoId ? (
+            <Image
+              source={getProtectedMediaSource(firstServerPhotoId, token)}
+              style={styles.avatar}
+              resizeMode="cover"
+              onError={() => setFailedAvatarId(firstServerPhotoId)}
             />
           ) : (
             <View style={styles.avatarFallback}>
@@ -181,13 +373,15 @@ export default function ProfileTabScreen() {
             <Text numberOfLines={1} style={styles.userName}>
               {displayName}
             </Text>
-            <Text numberOfLines={1} style={styles.userMeta}>
-              {computedAge} • {displayCity} • {displayRole}
-            </Text>
+            {metaLine ? (
+              <Text numberOfLines={1} style={styles.userMeta}>
+                {metaLine}
+              </Text>
+            ) : null}
 
             <View style={styles.badgesRow}>
               <Pressable
-                onPress={handleToggleVerificationBadge}
+                onPress={handleVerificationPress}
                 style={[
                   styles.statusBadge,
                   isVerified ? styles.verifiedBadge : styles.pendingBadge,
@@ -201,13 +395,13 @@ export default function ProfileTabScreen() {
                       : styles.pendingBadgeText,
                   ]}
                 >
-                  {isVerified ? "Verified" : "Pending Manual Verification"}
+                  {verificationLabel}
                 </Text>
               </Pressable>
 
               {isPaidMember ? (
                 <View style={styles.goldBadge}>
-                  <Text style={styles.goldBadgeText}>{planBadgeLabel}</Text>
+                  <Text style={styles.goldBadgeText}>{activePlan}</Text>
                 </View>
               ) : null}
             </View>
@@ -220,19 +414,16 @@ export default function ProfileTabScreen() {
             <Text style={styles.planTitle}>{planBannerTitle}</Text>
             <Text style={styles.planSubtitle}>
               {isPaidMember
-                ? `Plan Ends on ${planExpiryLabel || "10 Sep 2027"}`
+                ? effectiveExpiryLabel
+                  ? `Plan Ends on ${effectiveExpiryLabel}`
+                  : "Membership active"
                 : "Upgrade to unlock photos & unlimited connects"}
             </Text>
           </View>
 
           {isPaidMember ? (
             <Pressable
-              onPress={() =>
-                Alert.alert(
-                  "Invoice",
-                  "Invoice download will connect to your billing API."
-                )
-              }
+              onPress={handleInvoicePress}
               style={({ pressed }) => [
                 styles.invoiceBtn,
                 pressed && styles.pressed,
@@ -335,6 +526,42 @@ export default function ProfileTabScreen() {
               />
             )}
             onPress={() => router.push("/plans")}
+          />
+
+          <MenuRow
+            label="Privacy Settings"
+            renderIcon={() => (
+              <Ionicons
+                name="shield-checkmark-outline"
+                size={18}
+                color={COLORS.textPrimary}
+              />
+            )}
+            onPress={() => router.push("/settings/privacy")}
+          />
+
+          <MenuRow
+            label="Notification Settings"
+            renderIcon={() => (
+              <Ionicons
+                name="notifications-outline"
+                size={18}
+                color={COLORS.textPrimary}
+              />
+            )}
+            onPress={() => router.push("/settings/notifications")}
+          />
+
+          <MenuRow
+            label="Blocked Users"
+            renderIcon={() => (
+              <Ionicons
+                name="ban-outline"
+                size={18}
+                color={COLORS.textPrimary}
+              />
+            )}
+            onPress={() => router.push("/settings/blocked-users")}
           />
 
           <MenuRow

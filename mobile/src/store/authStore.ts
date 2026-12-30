@@ -1,22 +1,37 @@
 import { create } from "zustand";
-import { authService, type AuthUser } from "../services/auth.service";
-import { configureAuthTokenGetter, setApiAuthToken } from "../services/api";
 import {
-  deleteToken,
-  getToken,
-  saveToken,
-} from "../utils/secureStorage"; // Match export names in your existing secureStorage.ts
+  configureAuthTokenGetter,
+  MobileApiError,
+  setApiAuthToken,
+} from "../services/api";
+import { authService, type AuthUser } from "../services/auth.service";
+import { deleteToken, getToken, saveToken } from "../utils/secureStorage";
+
+const VALID_PLANS = new Set<AuthUser["plan"]>(["Free", "Silver", "Gold"]);
+const VALID_VERIFICATION = new Set<AuthUser["verificationStatus"]>([
+  "Not Submitted",
+  "Pending",
+  "Verified",
+]);
 
 function normalizeUser(raw: Record<string, unknown>): AuthUser {
+  const planRaw = raw.plan;
+  const verificationRaw = raw.verificationStatus ?? raw.verification_status;
   const onboardingRaw = raw.onboardingCompleted ?? raw.onboarding_completed;
+
   return {
     id: String(raw.id ?? ""),
     name: String(raw.name ?? ""),
     mobile: String(raw.mobile ?? ""),
-    plan: (raw.plan as AuthUser["plan"]) ?? "Free",
+    plan:
+      typeof planRaw === "string" && VALID_PLANS.has(planRaw as AuthUser["plan"])
+        ? (planRaw as AuthUser["plan"])
+        : "Free",
     verificationStatus:
-      ((raw.verificationStatus ?? raw.verification_status) as AuthUser["verificationStatus"]) ??
-      "Not Submitted",
+      typeof verificationRaw === "string" &&
+      VALID_VERIFICATION.has(verificationRaw as AuthUser["verificationStatus"])
+        ? (verificationRaw as AuthUser["verificationStatus"])
+        : "Not Submitted",
     onboardingCompleted: onboardingRaw === true || onboardingRaw === 1,
   };
 }
@@ -61,10 +76,28 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const me = await authService.me();
       const user = normalizeUser(me.user);
       set({ user, hydrated: true, isLoading: false });
-    } catch {
-      await deleteToken().catch(() => {});
-      authService.clearSession();
-      set({ token: null, user: null, hydrated: true, isLoading: false });
+    } catch (err) {
+      const isAuthFailure =
+        err instanceof MobileApiError &&
+        (err.status === 401 || err.status === 403 || err.status === 404);
+
+      if (isAuthFailure) {
+        await deleteToken().catch(() => {});
+        authService.clearSession();
+        set({ token: null, user: null, hydrated: true, isLoading: false });
+        return;
+      }
+
+      // Network / server-down error: keep the stored token so it survives a backend restart
+      set({
+        user: null,
+        hydrated: true,
+        isLoading: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not reach server. Please check your connection.",
+      });
     }
   },
 
@@ -73,7 +106,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   setSession: async (token, user) => {
     setApiAuthToken(token);
     await saveToken(token);
-    set({ token, user: normalizeUser(user as unknown as Record<string, unknown>), error: null });
+    set({
+      token,
+      user: normalizeUser(user as unknown as Record<string, unknown>),
+      error: null,
+    });
   },
 
   updateUser: (patch) => {
@@ -89,7 +126,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const user = normalizeUser(me.user);
       set({ user });
       return user;
-    } catch {
+    } catch (err) {
+      if (
+        err instanceof MobileApiError &&
+        (err.status === 401 || err.status === 403)
+      ) {
+        await deleteToken().catch(() => {});
+        authService.clearSession();
+        set({ token: null, user: null });
+      }
       return null;
     }
   },
@@ -104,4 +149,4 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 }));
 
 // Register token reader once so every authenticated service request attaches the JWT
-configureAuthTokenGetter(() => useAuthStore.getState().token);
+configureAuthTokenGetter(() => useAuthStore.getState().token);  

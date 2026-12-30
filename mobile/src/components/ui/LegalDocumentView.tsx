@@ -1,8 +1,10 @@
+import { type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { COLORS, RADIUS, SPACING } from "../../constants/theme";
+import { useAuthStore } from "../../store/authStore";
 
 export type LegalBlock =
   | { type: "subheading"; text: string }
@@ -19,18 +21,32 @@ interface LegalDocumentViewProps {
   title: string;
   meta?: string;
   sections: LegalSection[];
+  footer?: ReactNode;
 }
 
 export function LegalDocumentView({
   title,
   meta,
   sections,
+  footer,
 }: LegalDocumentViewProps) {
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace(
+        useAuthStore.getState().token
+          ? "/(tabs)/profile"
+          : "/(auth)/select-profile"
+      );
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={handleBack}
           hitSlop={12}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -93,6 +109,8 @@ export function LegalDocumentView({
           </View>
         ))}
       </ScrollView>
+
+      {footer}
     </SafeAreaView>
   );
 }

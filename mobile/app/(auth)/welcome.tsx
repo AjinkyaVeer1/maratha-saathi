@@ -1,4 +1,4 @@
-import { type FC, useRef, useState } from "react";
+import { type ComponentType, useRef, useState } from "react";
 import {
   FlatList,
   type NativeScrollEvent,
@@ -24,7 +24,7 @@ interface FeatureSlide {
   badge: string;
   title: string;
   description: string;
-  Illustration: FC<SvgProps>;
+  Illustration: ComponentType<SvgProps>;
 }
 
 const SLIDES: FeatureSlide[] = [

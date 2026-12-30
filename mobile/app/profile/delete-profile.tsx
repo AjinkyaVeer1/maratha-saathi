@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Modal,
@@ -15,7 +16,9 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
-import { useOnboardingStore } from "../../src/store/onboardingStore";
+import { useAuth } from "../../src/hooks/useAuth";
+import { profileService } from "../../src/services/profile.service";
+import { useMatchStore } from "../../src/store/matchStore";
 
 const DELETE_REASONS = [
   "I found a suitable match",
@@ -27,13 +30,16 @@ const DELETE_REASONS = [
 ] as const;
 
 export default function DeleteProfileScreen() {
-  const resetOnboarding = useOnboardingStore((state) => state.resetOnboarding);
+  const { logout } = useAuth();
 
   const [selectedReason, setSelectedReason] = useState<string>("");
   const [details, setDetails] = useState("");
   const [confirmVisible, setConfirmVisible] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const handleOpenConfirm = () => {
+    if (submitting) return;
+
     if (!selectedReason) {
       Alert.alert(
         "Select a Reason",
@@ -53,11 +59,54 @@ export default function DeleteProfileScreen() {
     setConfirmVisible(true);
   };
 
-  const handleConfirmDelete = () => {
-    setConfirmVisible(false);
-    // TODO: call backend DELETE /api/profile with { reason: selectedReason, details: details.trim() }
-    resetOnboarding();
+  const finishLogout = async () => {
+    useMatchStore.getState().reset();
+    await logout();
     router.replace("/(auth)/select-profile");
+  };
+
+  const handleConfirmDelete = async () => {
+    if (submitting) return;
+
+    const combined = details.trim()
+      ? `${selectedReason}: ${details.trim()}`
+      : selectedReason;
+    const reasonPayload = combined.slice(0, 500);
+
+    setSubmitting(true);
+    try {
+      const res = await profileService.requestAccountDeletion(reasonPayload);
+      setConfirmVisible(false);
+
+      if (Platform.OS === "web") {
+        await finishLogout();
+        return;
+      }
+
+      Alert.alert(
+        "Deletion Request Submitted",
+        `Your request (${res.id}) has been submitted for review by our team.`,
+        [
+          {
+            text: "OK",
+            onPress: () => {
+              void finishLogout();
+            },
+          },
+        ],
+        { cancelable: false }
+      );
+    } catch (err) {
+      setConfirmVisible(false);
+      Alert.alert(
+        "Request Failed",
+        err instanceof Error
+          ? err.message
+          : "Could not submit your deletion request. Please try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -127,6 +176,7 @@ export default function DeleteProfileScreen() {
             onChangeText={setDetails}
             placeholder="Tell us the reason"
             placeholderTextColor={COLORS.placeholder}
+            maxLength={450}
             multiline
             textAlignVertical="top"
             style={styles.reasonInput}
@@ -135,11 +185,13 @@ export default function DeleteProfileScreen() {
           <View style={styles.footer}>
             <Pressable
               onPress={handleOpenConfirm}
+              disabled={submitting}
               accessibilityRole="button"
               accessibilityLabel="Delete Account"
               style={({ pressed }) => [
                 styles.deleteBtn,
-                pressed && styles.pressed,
+                submitting && styles.btnDisabled,
+                !submitting && pressed && styles.pressed,
               ]}
             >
               <Text style={styles.deleteBtnText}>Delete Account</Text>
@@ -147,6 +199,7 @@ export default function DeleteProfileScreen() {
 
             <Pressable
               onPress={() => router.back()}
+              disabled={submitting}
               accessibilityRole="button"
               accessibilityLabel="Cancel"
               style={({ pressed }) => [
@@ -166,11 +219,15 @@ export default function DeleteProfileScreen() {
         transparent
         statusBarTranslucent
         animationType="fade"
-        onRequestClose={() => setConfirmVisible(false)}
+        onRequestClose={() => {
+          if (!submitting) setConfirmVisible(false);
+        }}
       >
         <Pressable
           style={styles.modalBackdrop}
-          onPress={() => setConfirmVisible(false)}
+          onPress={() => {
+            if (!submitting) setConfirmVisible(false);
+          }}
           accessibilityLabel="Close confirmation dialog"
         >
           <Pressable
@@ -178,29 +235,38 @@ export default function DeleteProfileScreen() {
             onPress={(e) => e.stopPropagation()}
           >
             <Text style={styles.modalTitle}>
-              Do you want to delete the profile?
+              Do you want to request profile deletion?
             </Text>
 
             <View style={styles.modalActions}>
               <Pressable
-                onPress={handleConfirmDelete}
+                onPress={() => {
+                  void handleConfirmDelete();
+                }}
+                disabled={submitting}
                 accessibilityRole="button"
-                accessibilityLabel="Yes, delete profile"
+                accessibilityLabel="Yes, request profile deletion"
                 style={({ pressed }) => [
                   styles.modalYesBtn,
-                  pressed && styles.pressed,
+                  !submitting && pressed && styles.pressed,
                 ]}
               >
-                <Text style={styles.modalYesText}>Yes</Text>
+                {submitting ? (
+                  <ActivityIndicator size="small" color={COLORS.textSecondary} />
+                ) : (
+                  <Text style={styles.modalYesText}>Yes</Text>
+                )}
               </Pressable>
 
               <Pressable
                 onPress={() => setConfirmVisible(false)}
+                disabled={submitting}
                 accessibilityRole="button"
                 accessibilityLabel="No, keep profile"
                 style={({ pressed }) => [
                   styles.modalNoBtn,
-                  pressed && styles.pressed,
+                  submitting && styles.btnDisabled,
+                  !submitting && pressed && styles.pressed,
                 ]}
               >
                 <Text style={styles.modalNoText}>No</Text>
@@ -313,6 +379,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
     color: "#FFFFFF",
+  },
+  btnDisabled: {
+    opacity: 0.6,
   },
   cancelBtn: {
     height: 48,

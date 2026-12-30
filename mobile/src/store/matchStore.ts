@@ -1,9 +1,13 @@
 import { create } from "zustand";
+import { interestService } from "../services/interest.service";
+import { matchService, type MatchQuery } from "../services/match.service";
+import { profileService } from "../services/profile.service";
 import {
   filterOppositeGenderMatches,
   type Gender,
   getOppositeGender,
 } from "../utils/matching";
+import { useAuthStore } from "./authStore";
 
 export interface ProfileFamilyDetails {
   fatherName: string;
@@ -52,6 +56,8 @@ export interface MatchProfile {
   verified: boolean;
   photoLocked: boolean;
   photoUrl?: string;
+  photoIds?: string[];
+  primaryPhotoId?: string | null;
   gender: Gender;
 
   // Optional rich detail fields for 12.x View Profile
@@ -124,6 +130,8 @@ export interface NotificationItem {
   isUnread: boolean;
   isSystemBadge?: boolean;
   photoUrl?: string;
+  targetScreen?: string | null;
+  targetId?: string | null;
 }
 
 export type MembershipPlanId = "free" | "silver" | "gold";
@@ -231,6 +239,51 @@ function formatTodayDayMonth(): string {
   return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]}`;
 }
 
+function parseBackendDate(raw: unknown): Date | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const s = raw.trim();
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)
+    ? `${s.replace(" ", "T")}Z`
+    : s;
+  const ms = Date.parse(normalized);
+  return Number.isNaN(ms) ? null : new Date(ms);
+}
+
+function formatPostedDate(raw: unknown): string {
+  const date = parseBackendDate(raw);
+  if (!date) return "";
+  return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+function formatRelativeTime(raw: unknown): string {
+  const date = parseBackendDate(raw);
+  if (!date) return "";
+  const diffMin = Math.floor((Date.now() - date.getTime()) / 60_000);
+  if (diffMin < 2) return "Just Now";
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} Hr`;
+  if (diffHr < 48) return "Yesterday";
+  return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]}`;
+}
+
+function parseJsonRecord(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === "object") return raw as Record<string, unknown>;
+  if (typeof raw !== "string" || !raw.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function str(raw: unknown): string {
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
 export const DEFAULT_AGE_RANGE: [number, number] = [26, 30];
 export const DEFAULT_HEIGHT_RANGE: [number, number] = [65, 70]; // 5.5 to 5.10
 
@@ -246,895 +299,149 @@ export function formatHeightDisplay(totalInches: number): string {
   return `${feet}.${inches} ft`;
 }
 
-export const INITIAL_PROFILES: MatchProfile[] = [
-  // Female profiles
-  {
-    id: "p1",
-    gender: "Female",
-    name: "Shruti Deshmukh",
-    age: 26,
-    heightInches: 65,
-    heightLabel: "5.5 ft",
-    city: "Pune",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "96 Kuli Maratha",
-    education: "MBA, Symbiosis",
-    profession: "Marketing Manager",
-    workCity: "Pune",
-    earning: "₹5–7 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Family",
-    profileCode: "309",
-    postedDate: "14 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS160926",
-    dobLabel: "20-Mar-2000",
-    birthTime: "6:05 AM",
-    about:
-      "Simple, family-oriented from Satara. Love cooking, classical dance, and trekking in the Sahyadris. Looking for a grounded partner who values tradition and modernity equally.",
-    jobLocation: "TCS, Pune",
-    nativePlace: "Pune",
-    weightLabel: "56 Kg",
-    bloodGroup: "B+",
-    complexion: "Fair",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "Yes",
-    family: {
-      fatherName: "Rajaram Deshmukh (Alive)",
-      motherName: "Ankita Deshmukh (Passed Away)",
-      brothers: "3, (2 Married)",
-      sisters: "1, (1 Married)",
-      nativeRegion: "Pune",
-      nativeVillage: "Pirangut",
-      familyWealth: "Car, Flat, Bungalow, Rented Shop",
-      familyRelatives:
-        "Bhosale (Mama), Tapkir, More, Patil, Chavhan, Bhagat, Kale",
-    },
-    expectations: {
-      age: "26 to 30 Years",
-      height: "5.5 to 5.10 Feet",
-      diet: "Vegetarian",
-      maritalStatus: "Unmarried",
-      caste: "Maratha",
-      manglik: "No",
-      preferredCountry: "India, USA, UK",
-      preferredCity: "Pune, Mumbai, Bangalore",
-      education: "Engineering, MBBS, Architect",
-      earning: "5 - 10 Lacs",
-    },
-  },
-  {
-    id: "p2",
-    gender: "Female",
-    name: "Aishwarya Bhosale",
-    age: 28,
-    heightInches: 65,
-    heightLabel: "5.5 ft",
-    city: "Chhatrapati Sambhajinagar",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Maratha",
-    education: "B.Com, Bharati Vidyapeeth",
-    profession: "Bank Manager",
-    workCity: "Kolhapur",
-    earning: "₹5–7 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Self",
-    profileCode: "308",
-    postedDate: "14 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS140308",
-    dobLabel: "11-Aug-1998",
-    birthTime: "8:20 AM",
-    about:
-      "Warm, calm, and career-focused. Enjoy reading, travel with family, and exploring Maharashtrian cuisine.",
-    jobLocation: "SBI, Kolhapur",
-    nativePlace: "Chhatrapati Sambhajinagar",
-    weightLabel: "54 Kg",
-    bloodGroup: "O+",
-    complexion: "Wheatish",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "No",
-  },
-  {
-    id: "p3",
-    gender: "Female",
-    name: "Priyanka Pawar",
-    age: 31,
-    heightInches: 65,
-    heightLabel: "5.5 ft",
-    city: "Nagpur",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Kunbi",
-    education: "BE Computer, MIT Pune",
-    profession: "HR in Finance",
-    workCity: "Pune",
-    earning: "₹5–7 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Family",
-    profileCode: "307",
-    postedDate: "14 Oct 2026",
-    verified: true,
-    photoLocked: true,
-    memberId: "MS140307",
-    dobLabel: "04-Nov-1995",
-    birthTime: "5:40 AM",
-    jobLocation: "FinServe, Pune",
-    nativePlace: "Nagpur",
-    weightLabel: "57 Kg",
-    bloodGroup: "A+",
-    complexion: "Fair",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "Yes",
-  },
-  {
-    id: "p4",
-    gender: "Female",
-    name: "Aishwarya Awalekar",
-    age: 28,
-    heightInches: 65,
-    heightLabel: "5.5 ft",
-    city: "Sangli",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Kunbi Tirale",
-    education: "BCS, Fergusson College",
-    profession: "Software Developer",
-    workCity: "Mumbai",
-    earning: "₹5–7 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Family",
-    profileCode: "306",
-    postedDate: "14 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS140306",
-    dobLabel: "18-Feb-1998",
-    birthTime: "10:15 AM",
-    jobLocation: "Infosys, Mumbai",
-    nativePlace: "Sangli",
-  },
-  {
-    id: "p5",
-    gender: "Female",
-    name: "Snehal Jadhav",
-    age: 29,
-    heightInches: 66,
-    heightLabel: "5.6 ft",
-    city: "Pune",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "96 Kuli Maratha",
-    education: "BE Computer, MIT Pune",
-    profession: "HR Analyst",
-    workCity: "Pune",
-    earning: "₹6–10 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Family",
-    profileCode: "305",
-    postedDate: "13 Oct 2026",
-    verified: true,
-    photoLocked: true,
-    memberId: "MS130305",
-    dobLabel: "25-Jul-1997",
-    birthTime: "7:30 AM",
-    jobLocation: "Pune",
-    nativePlace: "Satara",
-  },
-  {
-    id: "p6",
-    gender: "Female",
-    name: "Rutuja Patil",
-    age: 27,
-    heightInches: 65,
-    heightLabel: "5.5 ft",
-    city: "Kolhapur",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "96 Kuli Maratha",
-    education: "M.Sc, Shivaji University",
-    profession: "Data Analyst",
-    workCity: "Pune",
-    earning: "₹6–10 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Self",
-    profileCode: "304",
-    postedDate: "12 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS120304",
-    dobLabel: "09-Jan-1999",
-    birthTime: "9:00 AM",
-    jobLocation: "Pune",
-    nativePlace: "Kolhapur",
-  },
-  {
-    id: "p7",
-    gender: "Female",
-    name: "Meera Sawant",
-    age: 26,
-    heightInches: 67,
-    heightLabel: "5.7 ft",
-    city: "Mumbai",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Konkani Maratha",
-    education: "B.Arch, JJ School",
-    profession: "Architect",
-    workCity: "Mumbai",
-    earning: "₹10–15 Lakh",
-    diet: "Non-Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Self",
-    profileCode: "303",
-    postedDate: "12 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS120303",
-    dobLabel: "14-May-2000",
-    birthTime: "11:10 AM",
-    jobLocation: "Mumbai",
-    nativePlace: "Ratnagiri",
-  },
-  {
-    id: "p8",
-    gender: "Female",
-    name: "Tanvi Chavan",
-    age: 30,
-    heightInches: 68,
-    heightLabel: "5.8 ft",
-    city: "Satara",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Deshmukh Maratha",
-    education: "MBBS, BJMC Pune",
-    profession: "Resident Doctor",
-    workCity: "Pune",
-    earning: "₹10–15 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "Yes",
-    managedByLabel: "Family",
-    profileCode: "302",
-    postedDate: "11 Oct 2026",
-    verified: true,
-    photoLocked: true,
-    memberId: "MS110302",
-    dobLabel: "22-Sep-1996",
-    birthTime: "4:55 AM",
-    jobLocation: "Pune",
-    nativePlace: "Satara",
-  },
-  {
-    id: "p9",
-    gender: "Female",
-    name: "Komal Shinde",
-    age: 25,
-    heightInches: 63,
-    heightLabel: "5.3 ft",
-    city: "Nashik",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Maratha",
-    education: "B.Tech, KKWIEER",
-    profession: "Product Analyst",
-    workCity: "Pune",
-    earning: "₹6–10 Lakh",
-    diet: "Vegan",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Self",
-    profileCode: "301",
-    postedDate: "11 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS110301",
-    dobLabel: "03-Dec-2001",
-    birthTime: "6:45 PM",
-    jobLocation: "Pune",
-    nativePlace: "Nashik",
-  },
-  {
-    id: "p10",
-    gender: "Female",
-    name: "Pallavi More",
-    age: 29,
-    heightInches: 65,
-    heightLabel: "5.5 ft",
-    city: "Pune",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "96 Kuli Maratha",
-    education: "MCA, SPPU",
-    profession: "Senior QA Engineer",
-    workCity: "Pune",
-    earning: "₹6–10 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Divorced",
-    manglik: "No",
-    managedByLabel: "Family",
-    profileCode: "300",
-    postedDate: "10 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS100300",
-    dobLabel: "28-Jun-1997",
-    birthTime: "3:20 PM",
-    jobLocation: "Pune",
-    nativePlace: "Pune",
-  },
+function mapFamilyDetails(rawFamily: unknown): ProfileFamilyDetails | undefined {
+  const fam = parseJsonRecord(rawFamily);
+  if (Object.keys(fam).length === 0) return undefined;
 
-  // Male profiles
-  {
-    id: "p11",
-    gender: "Male",
-    name: "Omkar Kulkarni",
-    age: 28,
-    heightInches: 70,
-    heightLabel: "5.10 ft",
-    city: "Pune",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "96 Kuli Maratha",
-    education: "BE Computer, COEP",
-    profession: "Software Engineer",
-    workCity: "Pune",
-    earning: "₹10–15 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Family",
-    profileCode: "401",
-    postedDate: "14 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS160401",
-    dobLabel: "12-Apr-1998",
-    birthTime: "7:15 AM",
-    about:
-      "Grounded and family-oriented engineer working in Pune. Enjoy trekking, badminton, and weekend drives with family.",
-    jobLocation: "Infosys, Pune",
-    nativePlace: "Satara",
-    weightLabel: "74 Kg",
-    bloodGroup: "B+",
-    complexion: "Wheatish",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "No",
-    family: {
-      fatherName: "Suresh Kulkarni (Alive)",
-      motherName: "Sunita Kulkarni (Alive)",
-      brothers: "1, (Unmarried)",
-      sisters: "1, (Married)",
-      nativeRegion: "Satara",
-      nativeVillage: "Karad",
-      familyWealth: "Own Flat, Car, Agricultural Land",
-      familyRelatives: "Deshmukh, Patil, Jadhav, Sawant",
-    },
-    expectations: {
-      age: "24 to 28 Years",
-      height: "5.2 to 5.7 Feet",
-      diet: "Vegetarian",
-      maritalStatus: "Unmarried",
-      caste: "Maratha",
-      manglik: "No",
-      preferredCountry: "India",
-      preferredCity: "Pune, Mumbai",
-      education: "Graduate / Post Graduate",
-      earning: "₹5–10 Lakh",
-    },
-  },
-  {
-    id: "p12",
-    gender: "Male",
-    name: "Rohan Deshmukh",
-    age: 29,
-    heightInches: 71,
-    heightLabel: "5.11 ft",
-    city: "Mumbai",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Deshmukh Maratha",
-    education: "MBA, JBIMS Mumbai",
-    profession: "Product Manager",
-    workCity: "Mumbai",
-    earning: "₹10–15 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Self",
-    profileCode: "402",
-    postedDate: "14 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS160402",
-    dobLabel: "05-Sep-1997",
-    birthTime: "9:30 AM",
-    about:
-      "Career-focused yet deeply connected to family values. Passionate about cricket, books, and travel.",
-    jobLocation: "Mumbai",
-    nativePlace: "Kolhapur",
-    weightLabel: "76 Kg",
-    bloodGroup: "O+",
-    complexion: "Fair",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "Yes",
-  },
-  {
-    id: "p13",
-    gender: "Male",
-    name: "Siddharth Patil",
-    age: 27,
-    heightInches: 69,
-    heightLabel: "5.9 ft",
-    city: "Kolhapur",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "96 Kuli Maratha",
-    education: "M.Tech, VJTI Mumbai",
-    profession: "Data Engineer",
-    workCity: "Pune",
-    earning: "₹6–10 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Family",
-    profileCode: "403",
-    postedDate: "13 Oct 2026",
-    verified: true,
-    photoLocked: true,
-    memberId: "MS160403",
-    dobLabel: "19-Jan-1999",
-    birthTime: "6:10 AM",
-    jobLocation: "Pune",
-    nativePlace: "Kolhapur",
-    weightLabel: "72 Kg",
-    bloodGroup: "A+",
-    complexion: "Wheatish",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "No",
-  },
-  {
-    id: "p14",
-    gender: "Male",
-    name: "Aditya Bhosale",
-    age: 30,
-    heightInches: 72,
-    heightLabel: "6.0 ft",
-    city: "Pune",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Maratha",
-    education: "MBBS, MD, BJMC Pune",
-    profession: "Resident Physician",
-    workCity: "Pune",
-    earning: "₹10–15 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Family",
-    profileCode: "404",
-    postedDate: "13 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS160404",
-    dobLabel: "27-Oct-1996",
-    birthTime: "5:25 AM",
-    jobLocation: "Pune",
-    nativePlace: "Pune",
-    weightLabel: "78 Kg",
-    bloodGroup: "AB+",
-    complexion: "Fair",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "Yes",
-  },
-  {
-    id: "p15",
-    gender: "Male",
-    name: "Nikhil Pawar",
-    age: 26,
-    heightInches: 68,
-    heightLabel: "5.8 ft",
-    city: "Nashik",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Kunbi",
-    education: "BE Mechanical, SPPU",
-    profession: "Design Engineer",
-    workCity: "Pune",
-    earning: "₹6–10 Lakh",
-    diet: "Non-Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Self",
-    profileCode: "405",
-    postedDate: "12 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS160405",
-    dobLabel: "08-Mar-2000",
-    birthTime: "10:45 AM",
-    jobLocation: "Pune",
-    nativePlace: "Nashik",
-    weightLabel: "70 Kg",
-    bloodGroup: "B+",
-    complexion: "Wheatish",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "No",
-  },
-  {
-    id: "p16",
-    gender: "Male",
-    name: "Pranav Jadhav",
-    age: 29,
-    heightInches: 70,
-    heightLabel: "5.10 ft",
-    city: "Satara",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "96 Kuli Maratha",
-    education: "CA, ICAI",
-    profession: "Chartered Accountant",
-    workCity: "Mumbai",
-    earning: "₹10–15 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "Yes",
-    managedByLabel: "Family",
-    profileCode: "406",
-    postedDate: "12 Oct 2026",
-    verified: true,
-    photoLocked: true,
-    memberId: "MS160406",
-    dobLabel: "14-Jul-1997",
-    birthTime: "4:35 AM",
-    jobLocation: "Mumbai",
-    nativePlace: "Satara",
-    weightLabel: "75 Kg",
-    bloodGroup: "O+",
-    complexion: "Fair",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "Yes",
-  },
-  {
-    id: "p17",
-    gender: "Male",
-    name: "Tejas Sawant",
-    age: 28,
-    heightInches: 69,
-    heightLabel: "5.9 ft",
-    city: "Mumbai",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Konkani Maratha",
-    education: "B.Arch, Sir JJ College",
-    profession: "Architect",
-    workCity: "Mumbai",
-    earning: "₹6–10 Lakh",
-    diet: "Non-Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Self",
-    profileCode: "407",
-    postedDate: "11 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS160407",
-    dobLabel: "02-Dec-1998",
-    birthTime: "11:20 AM",
-    jobLocation: "Mumbai",
-    nativePlace: "Ratnagiri",
-    weightLabel: "71 Kg",
-    bloodGroup: "A+",
-    complexion: "Wheatish",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "No",
-  },
-  {
-    id: "p18",
-    gender: "Male",
-    name: "Kunal Shinde",
-    age: 31,
-    heightInches: 70,
-    heightLabel: "5.10 ft",
-    city: "Chhatrapati Sambhajinagar",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Maratha",
-    education: "MBA Finance, PUMBA",
-    profession: "Banking Officer",
-    workCity: "Pune",
-    earning: "₹6–10 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Divorced",
-    manglik: "No",
-    managedByLabel: "Family",
-    profileCode: "408",
-    postedDate: "11 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS160408",
-    dobLabel: "16-May-1995",
-    birthTime: "8:05 AM",
-    jobLocation: "Pune",
-    nativePlace: "Chhatrapati Sambhajinagar",
-    weightLabel: "77 Kg",
-    bloodGroup: "B+",
-    complexion: "Wheatish",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "Yes",
-  },
-  {
-    id: "p19",
-    gender: "Male",
-    name: "Akash Chavan",
-    age: 27,
-    heightInches: 71,
-    heightLabel: "5.11 ft",
-    city: "Sangli",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "Kunbi Tirale",
-    education: "B.Tech IT, Walchand College",
-    profession: "Cloud Engineer",
-    workCity: "Pune",
-    earning: "₹10–15 Lakh",
-    diet: "Vegan",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Self",
-    profileCode: "409",
-    postedDate: "10 Oct 2026",
-    verified: true,
-    photoLocked: false,
-    memberId: "MS160409",
-    dobLabel: "21-Jun-1999",
-    birthTime: "6:50 PM",
-    jobLocation: "Pune",
-    nativePlace: "Sangli",
-    weightLabel: "73 Kg",
-    bloodGroup: "O+",
-    complexion: "Fair",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "No",
-  },
-  {
-    id: "p20",
-    gender: "Male",
-    name: "Sagar More",
-    age: 30,
-    heightInches: 68,
-    heightLabel: "5.8 ft",
-    city: "Nagpur",
-    state: "Maharashtra",
-    country: "India",
-    subCaste: "96 Kuli Maratha",
-    education: "BE Civil, VNIT Nagpur",
-    profession: "Civil Engineer",
-    workCity: "Pune",
-    earning: "₹5–7 Lakh",
-    diet: "Vegetarian",
-    maritalStatus: "Unmarried",
-    manglik: "No",
-    managedByLabel: "Family",
-    profileCode: "410",
-    postedDate: "10 Oct 2026",
-    verified: true,
-    photoLocked: true,
-    memberId: "MS160410",
-    dobLabel: "30-Nov-1996",
-    birthTime: "3:40 PM",
-    jobLocation: "Pune",
-    nativePlace: "Nagpur",
-    weightLabel: "72 Kg",
-    bloodGroup: "B+",
-    complexion: "Wheatish",
-    physicalDisability: "No - No Physical Disability",
-    spectacles: "No",
-  },
-];
+  const fatherName = str(fam.fatherName);
+  const fatherAlive = str(fam.fatherAlive);
+  const motherName = str(fam.motherName);
+  const motherAlive = str(fam.motherAlive);
+  const brothers = str(fam.brothers);
+  const marriedBrothers = str(fam.marriedBrothers);
+  const sisters = str(fam.sisters);
+  const marriedSisters = str(fam.marriedSisters);
 
-const INITIAL_REQUESTS: ConnectionRequest[] = [
-  {
-    id: "r1",
-    profileId: "p1",
-    name: "Shruti Deshmukh",
-    age: 26,
-    heightLabel: "5.5 ft",
-    city: "Pune",
-    education: "MBA, Symbiosis",
-    previewMessage: "Hi Prathamesh, I found your profile int...",
-    status: "accepted",
-  },
-  {
-    id: "r2",
-    profileId: "p2",
-    name: "Aishwarya Bhosale",
-    age: 28,
-    heightLabel: "5.5 ft",
-    city: "Sambhaji Nagar",
-    education: "B.Com, Bharati",
-    previewMessage: "Hi Prathamesh, I found your profile int...",
-    status: "accepted",
-  },
-  {
-    id: "r3",
-    profileId: "p3",
-    name: "Priyanka Pawar",
-    age: 31,
-    heightLabel: "5.5 ft",
-    city: "Nagpur",
-    education: "BE Computer, MIT Pune",
-    previewMessage: "Hi Prathamesh, I found your profile int...",
-    status: "accepted",
-  },
-  {
-    id: "r4",
-    profileId: "p1",
-    name: "Shruti Deshmukh",
-    age: 26,
-    heightLabel: "5.5 ft",
-    city: "Pune",
-    education: "MBA, Symbiosis",
-    previewMessage: "Sent you a connect request.",
-    status: "received",
-  },
-  {
-    id: "r5",
-    profileId: "p2",
-    name: "Aishwarya Bhosale",
-    age: 28,
-    heightLabel: "5.5 ft",
-    city: "Sambhaji Nagar",
-    education: "B.Com, Bharati",
-    previewMessage: "Sent you a connect request.",
-    status: "received",
-  },
-  {
-    id: "r6",
-    profileId: "p4",
-    name: "Aishwarya Awalekar",
-    age: 28,
-    heightLabel: "5.5 ft",
-    city: "Sangli",
-    education: "BCS, Fergusson College",
-    previewMessage: "Awaiting response.",
-    status: "sent",
-  },
-  {
-    id: "r7",
-    profileId: "p6",
-    name: "Rutuja Patil",
-    age: 27,
-    heightLabel: "5.5 ft",
-    city: "Kolhapur",
-    education: "M.Sc, Shivaji Univ",
-    previewMessage: "Awaiting response.",
-    status: "sent",
-  },
-  {
-    id: "r8",
-    profileId: "p7",
-    name: "Meera Sawant",
-    age: 26,
-    heightLabel: "5.7 ft",
-    city: "Mumbai",
-    education: "B.Arch, JJ School",
-    previewMessage: "Awaiting response.",
-    status: "sent",
-  },
-  {
-    id: "r9",
-    profileId: "p8",
-    name: "Tanvi Chavan",
-    age: 30,
-    heightLabel: "5.8 ft",
-    city: "Satara",
-    education: "MBBS, BJMC Pune",
-    previewMessage: "Previously declined.",
-    status: "declined",
-  },
-  {
-    id: "r10",
-    profileId: "p10",
-    name: "Pallavi More",
-    age: 29,
-    heightLabel: "5.5 ft",
-    city: "Pune",
-    education: "MCA, SPPU",
-    previewMessage: "Previously declined.",
-    status: "declined",
-  },
-];
+  return {
+    fatherName: fatherAlive
+      ? `${fatherName}${fatherName ? " " : ""}(${fatherAlive === "Yes" ? "Alive" : "Passed Away"})`
+      : fatherName,
+    motherName: motherAlive
+      ? `${motherName}${motherName ? " " : ""}(${motherAlive === "Yes" ? "Alive" : "Passed Away"})`
+      : motherName,
+    brothers: marriedBrothers
+      ? `${brothers}, (${marriedBrothers} Married)`
+      : brothers,
+    sisters: marriedSisters
+      ? `${sisters}, (${marriedSisters} Married)`
+      : sisters,
+    nativeRegion: str(fam.nativeRegion),
+    nativeVillage: str(fam.nativeVillage),
+    familyWealth: str(fam.familyWealth),
+    familyRelatives: str(fam.familyRelatives),
+  };
+}
 
-const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: "n1",
-    title: "New Connect Request",
-    body: "Priya Patil from Pune sent you a connect request.",
-    timeLabel: "Just Now",
-    category: "matches",
-    isUnread: true,
-  },
-  {
-    id: "n2",
-    title: "New Connect Request",
-    body: "Shruti Deshmukh from Pune sent you a connect request.",
-    timeLabel: "2 Hr",
-    category: "matches",
-    isUnread: true,
-  },
-  {
-    id: "n3",
-    title: "New Connect Request",
-    body: "Aishwarya Bhosale from Kolhapur sent you a connect request.",
-    timeLabel: "Yesterday",
-    category: "matches",
-    isUnread: false,
-  },
-  {
-    id: "n4",
-    title: "Profile Match Alert",
-    body: "Rutuja Patil matches your saved partner preferences.",
-    timeLabel: "Friday",
-    category: "matches",
-    isUnread: false,
-  },
-  {
-    id: "n5",
-    title: "New Connect Request",
-    body: "Komal Shinde from Nashik sent you a connect request.",
-    timeLabel: "10 Oct",
-    category: "matches",
-    isUnread: false,
-  },
-  {
-    id: "n6",
-    title: "Gold Plan Active",
-    body: "Your Gold subscription is active until 9 Oct 2027. Enjoy unlimited connects!",
-    timeLabel: "10 Oct",
-    category: "system",
-    isUnread: false,
-    isSystemBadge: true,
-  },
-];
+function mapBackendProfile(raw: Record<string, unknown>): MatchProfile {
+  const id = String(raw.id ?? "");
+  const heightCm =
+    typeof raw.height_cm === "number" && raw.height_cm > 0
+      ? raw.height_cm
+      : 0;
+  const heightInches = heightCm > 0 ? Math.round(heightCm / 2.54) : 0;
+  const photoIds = Array.isArray(raw.photoIds)
+    ? raw.photoIds.map((pid) => String(pid)).filter(Boolean)
+    : [];
+  const city = str(raw.city);
+  const profileFor = str(raw.profile_for);
+  const managedByLabel =
+    profileFor === "family"
+      ? "Family"
+      : profileFor === "self"
+        ? "Self"
+        : "Member";
+  const family = mapFamilyDetails(raw.family_json);
+  const address = parseJsonRecord(raw.address_json);
+  const age =
+    typeof raw.age === "number" && Number.isFinite(raw.age) ? raw.age : 0;
+  const gender: Gender = raw.gender === "Female" ? "Female" : "Male";
 
-const INITIAL_SUPPORT_TICKETS: SupportTicket[] = [
-  {
-    id: "t1",
-    ticketNumber: "2568",
-    issueType: "Fake or Misleading Profile",
-    description:
-      "I found the profile called Pooja Bhosale, ID - MS160926 is a fake profile please take necessary action against it.",
-    dateLabel: "2 Dec",
-    status: "In Process",
-  },
-  {
-    id: "t2",
-    ticketNumber: "2689",
-    issueType: "Fake or Misleading Profile",
-    description:
-      "I found the profile called Pooja Bhosale, ID - MS160926 is a fake profile please take necessary action against it.",
-    dateLabel: "12 Nov",
-    status: "Solved",
-  },
-];
+  return {
+    id,
+    gender,
+    name: str(raw.name) || "Member",
+    age,
+    heightInches,
+    heightLabel: heightInches > 0 ? formatHeightDisplay(heightInches) : "",
+    city,
+    state: str(raw.state) || str(address.state),
+    country: str(raw.country) || str(address.country),
+    subCaste: str(raw.sub_caste),
+    education: str(raw.education),
+    profession: str(raw.profession),
+    workCity: str(raw.work_city) || city,
+    earning: str(raw.income_range),
+    diet: str(raw.diet),
+    maritalStatus: str(raw.marital_status),
+    manglik: str(raw.manglik_status),
+    managedByLabel,
+    profileCode: id.replace(/^MS-/i, "").slice(-4),
+    postedDate: formatPostedDate(raw.created_at),
+    verified: raw.verification_status === "Verified",
+    // Backend /api/matches does not yet return photo_visibility, so default false
+    photoLocked: raw.photo_visibility === "premium",
+    photoIds,
+    primaryPhotoId: photoIds[0] ?? null,
+    memberId: id,
+    dobLabel: str(raw.dob) || undefined,
+    about: str(raw.about) || undefined,
+    nativePlace: family?.nativeVillage || family?.nativeRegion || undefined,
+    family,
+  };
+}
+
+function mapBackendRequest(
+  raw: Record<string, unknown>,
+  status: RequestStatus
+): ConnectionRequest {
+  const defaultPreview =
+    status === "accepted"
+      ? "Contact details shared."
+      : status === "received"
+        ? "Sent you a connect request."
+        : status === "sent"
+          ? "Awaiting response."
+          : "Previously declined.";
+
+  return {
+    id: String(raw.id ?? ""),
+    profileId: String(raw.peer_id ?? raw.sender_id ?? raw.receiver_id ?? ""),
+    name: str(raw.peer_name) || "Member",
+    age: typeof raw.peer_age === "number" ? raw.peer_age : 0,
+    heightLabel: "",
+    city: str(raw.peer_city),
+    education: "",
+    previewMessage: str(raw.message) || defaultPreview,
+    status,
+  };
+}
+
+function mapBackendNotification(raw: Record<string, unknown>): NotificationItem {
+  const title = str(raw.title) || "Update";
+  const targetScreen = str(raw.target_screen) || null;
+  const lowerTitle = title.toLowerCase();
+  const isMatchAlert =
+    targetScreen === "Requests" ||
+    targetScreen === "Chat" ||
+    lowerTitle.includes("request") ||
+    lowerTitle.includes("match");
+  const category: NotificationCategory = isMatchAlert ? "matches" : "system";
+
+  return {
+    id: String(raw.id ?? ""),
+    title,
+    body: str(raw.body),
+    timeLabel: formatRelativeTime(raw.created_at),
+    category,
+    isUnread: raw.is_read === 0 || raw.is_read === false,
+    isSystemBadge: category === "system",
+    targetScreen,
+    targetId: str(raw.target_id) || null,
+  };
+}
+
+// Kept empty so stray legacy imports stay type-safe without serving mock rows
+export const INITIAL_PROFILES: MatchProfile[] = [];
 
 export const EMPTY_APPLIED_FILTERS: AppliedFilters = {
   ageRange: null,
@@ -1182,27 +489,36 @@ export function filterProfiles(
     ) {
       return false;
     }
+    // Skip heightRange when backend list rows do not include height_cm yet
     if (
       filters.heightRange &&
+      p.heightInches > 0 &&
       (p.heightInches < filters.heightRange[0] ||
         p.heightInches > filters.heightRange[1])
     ) {
       return false;
     }
-    if (filters.diet && p.diet !== filters.diet) return false;
-    if (filters.maritalStatus && p.maritalStatus !== filters.maritalStatus) {
+    if (filters.diet && p.diet && p.diet !== filters.diet) return false;
+    if (
+      filters.maritalStatus &&
+      p.maritalStatus &&
+      p.maritalStatus !== filters.maritalStatus
+    ) {
       return false;
     }
     if (filters.subCaste && p.subCaste !== filters.subCaste) return false;
     if (
       filters.manglik &&
       filters.manglik !== "Prefer Not to Say" &&
+      p.manglik &&
       p.manglik !== filters.manglik
     ) {
       return false;
     }
-    if (filters.country && p.country !== filters.country) return false;
-    if (filters.state && p.state !== filters.state) return false;
+    if (filters.country && p.country && p.country !== filters.country) {
+      return false;
+    }
+    if (filters.state && p.state && p.state !== filters.state) return false;
     if (
       filters.city &&
       !p.city.toLowerCase().includes(filters.city.toLowerCase())
@@ -1215,7 +531,9 @@ export function filterProfiles(
     ) {
       return false;
     }
-    if (filters.earning && p.earning !== filters.earning) return false;
+    if (filters.earning && p.earning && p.earning !== filters.earning) {
+      return false;
+    }
     return true;
   });
 }
@@ -1237,9 +555,12 @@ export function countActiveFilterFields(filters: AppliedFilters | null): number 
   return count;
 }
 
+let profilesReqSeq = 0;
+
 interface MatchState {
   profiles: MatchProfile[];
   savedIds: string[];
+  savedProfiles: MatchProfile[];
   appliedFilters: AppliedFilters | null;
   preferences: PartnerPreferences;
   preferencesSet: boolean;
@@ -1249,6 +570,18 @@ interface MatchState {
   requests: ConnectionRequest[];
   notifications: NotificationItem[];
   supportTickets: SupportTicket[];
+
+  loadingProfiles: boolean;
+  loadingSaved: boolean;
+  loadingRequests: boolean;
+  loadingNotifications: boolean;
+  error: string | null;
+
+  fetchProfiles: (filters?: AppliedFilters | null) => Promise<void>;
+  fetchProfileDetail: (profileId: string) => Promise<MatchProfile | null>;
+  fetchSaved: () => Promise<void>;
+  fetchRequests: () => Promise<void>;
+  fetchNotifications: () => Promise<void>;
 
   toggleSaved: (profileId: string) => void;
   setAppliedFilters: (filters: AppliedFilters | null) => void;
@@ -1267,28 +600,200 @@ interface MatchState {
   acceptAgainRequest: (requestId: string) => void;
 
   markNotificationRead: (notificationId: string) => void;
+  markAllNotificationsRead: () => Promise<void>;
   addSupportTicket: (issueType: string, description: string) => SupportTicket;
+  reset: () => void;
 }
 
 export const useMatchStore = create<MatchState>((set, get) => ({
-  profiles: INITIAL_PROFILES,
+  profiles: [],
   savedIds: [],
+  savedProfiles: [],
   appliedFilters: null,
   preferences: DEFAULT_PREFERENCES,
   preferencesSet: false,
   isPaidMember: false,
   activePlan: "free",
   planExpiryLabel: "",
-  requests: INITIAL_REQUESTS,
-  notifications: INITIAL_NOTIFICATIONS,
-  supportTickets: INITIAL_SUPPORT_TICKETS,
+  requests: [],
+  notifications: [],
+  supportTickets: [],
 
-  toggleSaved: (profileId) =>
-    set((state) => ({
-      savedIds: state.savedIds.includes(profileId)
-        ? state.savedIds.filter((id) => id !== profileId)
-        : [...state.savedIds, profileId],
-    })),
+  loadingProfiles: false,
+  loadingSaved: false,
+  loadingRequests: false,
+  loadingNotifications: false,
+  error: null,
+
+  fetchProfiles: async (filtersArg) => {
+    if (!useAuthStore.getState().token) return;
+    const reqId = (profilesReqSeq += 1);
+    const active = filtersArg !== undefined ? filtersArg : get().appliedFilters;
+
+    const query: MatchQuery = { limit: 50 };
+    if (active?.city) query.city = active.city;
+    if (active?.education) query.education = active.education;
+    if (active?.ageRange) {
+      query.minAge = active.ageRange[0];
+      query.maxAge = active.ageRange[1];
+    }
+
+    set({ loadingProfiles: true, error: null });
+    try {
+      const res = await matchService.getMatches(query);
+      if (reqId !== profilesReqSeq) return;
+      const mapped = res.matches.map(mapBackendProfile).filter((p) => p.id);
+      set({ profiles: mapped, loadingProfiles: false });
+    } catch (err) {
+      if (reqId !== profilesReqSeq) return;
+      set({
+        loadingProfiles: false,
+        error: err instanceof Error ? err.message : "Failed to load matches.",
+      });
+    }
+  },
+
+  fetchProfileDetail: async (profileId) => {
+    if (!useAuthStore.getState().token) return null;
+    try {
+      const res = await matchService.getProfileById(profileId);
+      const detail = mapBackendProfile(res.profile);
+      set((state) => ({
+        profiles: state.profiles.some((p) => p.id === detail.id)
+          ? state.profiles.map((p) =>
+              p.id === detail.id ? { ...p, ...detail } : p
+            )
+          : [...state.profiles, detail],
+        savedProfiles: state.savedProfiles.some((p) => p.id === detail.id)
+          ? state.savedProfiles.map((p) =>
+              p.id === detail.id ? { ...p, ...detail } : p
+            )
+          : state.savedProfiles,
+      }));
+      return detail;
+    } catch {
+      return null;
+    }
+  },
+
+  fetchSaved: async () => {
+    if (!useAuthStore.getState().token) return;
+    set({ loadingSaved: true });
+    try {
+      const res = await matchService.getSaved();
+      const mapped = res.matches.map(mapBackendProfile).filter((p) => p.id);
+      set({
+        savedProfiles: mapped,
+        savedIds: mapped.map((p) => p.id),
+        loadingSaved: false,
+      });
+    } catch (err) {
+      set({
+        loadingSaved: false,
+        error:
+          err instanceof Error ? err.message : "Failed to load saved profiles.",
+      });
+    }
+  },
+
+  fetchRequests: async () => {
+    if (!useAuthStore.getState().token) return;
+    set({ loadingRequests: true });
+    try {
+      const [receivedRes, sentRes, acceptedRes] = await Promise.all([
+        interestService.list("received"),
+        interestService.list("sent"),
+        interestService.list("accepted"),
+      ]);
+
+      const accepted = acceptedRes.items.map((r) =>
+        mapBackendRequest(r, "accepted")
+      );
+      const received = receivedRes.items.map((r) =>
+        mapBackendRequest(r, "received")
+      );
+      const acceptedIds = new Set(accepted.map((r) => r.id));
+
+      const sentAndDeclined: ConnectionRequest[] = [];
+      for (const raw of sentRes.items) {
+        const id = String(raw.id ?? "");
+        if (!id || acceptedIds.has(id)) continue;
+        const status = str(raw.status);
+        if (status === "pending") {
+          sentAndDeclined.push(mapBackendRequest(raw, "sent"));
+        } else if (status === "rejected") {
+          sentAndDeclined.push(mapBackendRequest(raw, "declined"));
+        }
+      }
+
+      set({
+        requests: [...accepted, ...received, ...sentAndDeclined],
+        loadingRequests: false,
+      });
+    } catch (err) {
+      set({
+        loadingRequests: false,
+        error:
+          err instanceof Error ? err.message : "Failed to load requests.",
+      });
+    }
+  },
+
+  fetchNotifications: async () => {
+    if (!useAuthStore.getState().token) return;
+    set({ loadingNotifications: true });
+    try {
+      const res = await interestService.getNotifications();
+      set({
+        notifications: res.notifications
+          .map(mapBackendNotification)
+          .filter((n) => n.id),
+        loadingNotifications: false,
+      });
+    } catch (err) {
+      set({
+        loadingNotifications: false,
+        error:
+          err instanceof Error ? err.message : "Failed to load notifications.",
+      });
+    }
+  },
+
+  toggleSaved: (profileId) => {
+    const prevIds = get().savedIds;
+    const prevProfiles = get().savedProfiles;
+    const currentlySaved = prevIds.includes(profileId);
+
+    const nextIds = currentlySaved
+      ? prevIds.filter((id) => id !== profileId)
+      : [...prevIds, profileId];
+
+    let nextProfiles = prevProfiles;
+    if (currentlySaved) {
+      nextProfiles = prevProfiles.filter((p) => p.id !== profileId);
+    } else {
+      const found = get().profiles.find((p) => p.id === profileId);
+      if (found && !prevProfiles.some((p) => p.id === profileId)) {
+        nextProfiles = [found, ...prevProfiles];
+      }
+    }
+
+    set({ savedIds: nextIds, savedProfiles: nextProfiles });
+
+    if (!useAuthStore.getState().token) return;
+    const op = currentlySaved
+      ? matchService.unsaveProfile(profileId)
+      : matchService.saveProfile(profileId);
+
+    void op.catch((err) => {
+      set({
+        savedIds: prevIds,
+        savedProfiles: prevProfiles,
+        error:
+          err instanceof Error ? err.message : "Could not update saved profile.",
+      });
+    });
+  },
 
   setAppliedFilters: (filters) =>
     set({
@@ -1308,8 +813,20 @@ export const useMatchStore = create<MatchState>((set, get) => ({
       };
     }),
 
-  savePreferences: (prefs) =>
-    set({ preferences: prefs, preferencesSet: true }),
+  savePreferences: (prefs) => {
+    set({ preferences: prefs, preferencesSet: true });
+    if (!useAuthStore.getState().token) return;
+    void profileService
+      .updatePreferences(prefs as unknown as Record<string, unknown>)
+      .catch((err) => {
+        set({
+          error:
+            err instanceof Error
+              ? err.message
+              : "Could not save partner preferences.",
+        });
+      });
+  },
 
   setPaidMember: (paid) =>
     set({
@@ -1330,7 +847,9 @@ export const useMatchStore = create<MatchState>((set, get) => ({
 
   sendConnectRequest: (profileId, currentUserGender) => {
     const state = get();
-    const profile = state.profiles.find((p) => p.id === profileId);
+    const profile =
+      state.profiles.find((p) => p.id === profileId) ??
+      state.savedProfiles.find((p) => p.id === profileId);
     if (!profile) return null;
 
     if (currentUserGender !== undefined) {
@@ -1345,8 +864,9 @@ export const useMatchStore = create<MatchState>((set, get) => ({
     );
     if (existingSent) return existingSent;
 
+    const tempId = `r-${Date.now()}`;
     const newRequest: ConnectionRequest = {
-      id: `r-${Date.now()}`,
+      id: tempId,
       profileId: profile.id,
       name: profile.name,
       age: profile.age,
@@ -1358,58 +878,193 @@ export const useMatchStore = create<MatchState>((set, get) => ({
       photoUrl: profile.photoUrl,
     };
 
-    set((prev) => ({
-      requests: [newRequest, ...prev.requests],
-    }));
+    const prevRequests = state.requests;
+    set({ requests: [newRequest, ...prevRequests] });
+
+    if (useAuthStore.getState().token) {
+      void interestService
+        .send(profileId)
+        .then((res) => {
+          set((cur) => ({
+            requests: cur.requests.map((item) =>
+              item.id === tempId ? { ...item, id: res.id } : item
+            ),
+          }));
+        })
+        .catch((err) => {
+          set({
+            requests: prevRequests,
+            error:
+              err instanceof Error
+                ? err.message
+                : "Could not send connect request.",
+          });
+        });
+    }
+
     return newRequest;
   },
 
-  acceptRequest: (requestId) =>
-    set((state) => ({
-      requests: state.requests.map((item) =>
-        item.id === requestId ? { ...item, status: "accepted" } : item
+  acceptRequest: (requestId) => {
+    const prev = get().requests;
+    set({
+      requests: prev.map((item) =>
+        item.id === requestId
+          ? {
+              ...item,
+              status: "accepted",
+              previewMessage: "Contact details shared.",
+            }
+          : item
       ),
-    })),
+    });
 
-  declineRequest: (requestId) =>
-    set((state) => ({
-      requests: state.requests.map((item) =>
-        item.id === requestId ? { ...item, status: "declined" } : item
+    if (!useAuthStore.getState().token) return;
+    void interestService.respond(requestId, "accept").catch((err) => {
+      set({
+        requests: prev,
+        error:
+          err instanceof Error ? err.message : "Could not accept request.",
+      });
+    });
+  },
+
+  declineRequest: (requestId) => {
+    const prev = get().requests;
+    set({
+      requests: prev.map((item) =>
+        item.id === requestId
+          ? {
+              ...item,
+              status: "declined",
+              previewMessage: "Previously declined.",
+            }
+          : item
       ),
-    })),
+    });
 
-  cancelRequest: (requestId) =>
-    set((state) => ({
-      requests: state.requests.filter((item) => item.id !== requestId),
-    })),
+    if (!useAuthStore.getState().token) return;
+    void interestService.respond(requestId, "reject").catch((err) => {
+      set({
+        requests: prev,
+        error:
+          err instanceof Error ? err.message : "Could not decline request.",
+      });
+    });
+  },
 
-  acceptAgainRequest: (requestId) =>
-    set((state) => ({
-      requests: state.requests.map((item) =>
-        item.id === requestId ? { ...item, status: "accepted" } : item
+  cancelRequest: (requestId) => {
+    const prev = get().requests;
+    set({ requests: prev.filter((item) => item.id !== requestId) });
+
+    if (!useAuthStore.getState().token) return;
+    void interestService.respond(requestId, "withdraw").catch((err) => {
+      set({
+        requests: prev,
+        error:
+          err instanceof Error ? err.message : "Could not cancel request.",
+      });
+    });
+  },
+
+  acceptAgainRequest: (requestId) => {
+    const prev = get().requests;
+    set({
+      requests: prev.map((item) =>
+        item.id === requestId
+          ? {
+              ...item,
+              status: "accepted",
+              previewMessage: "Contact details shared.",
+            }
+          : item
       ),
-    })),
+    });
 
-  markNotificationRead: (notificationId) =>
+    if (!useAuthStore.getState().token) return;
+    void interestService.respond(requestId, "accept").catch((err) => {
+      set({
+        requests: prev,
+        error:
+          err instanceof Error ? err.message : "Could not accept request.",
+      });
+    });
+  },
+
+  markNotificationRead: (notificationId) => {
     set((state) => ({
       notifications: state.notifications.map((n) =>
         n.id === notificationId ? { ...n, isUnread: false } : n
       ),
-    })),
+    }));
+
+    if (!useAuthStore.getState().token) return;
+    void interestService.markNotificationRead(notificationId).catch(() => {});
+  },
+
+  markAllNotificationsRead: async () => {
+    const prev = get().notifications;
+    set({ notifications: prev.map((n) => ({ ...n, isUnread: false })) });
+    if (!useAuthStore.getState().token) return;
+    try {
+      await interestService.markAllNotificationsRead();
+    } catch {
+      set({ notifications: prev });
+    }
+  },
 
   addSupportTicket: (issueType, description) => {
-    const nextNumber = String(2700 + get().supportTickets.length + 1);
+    const trimmed = description.trim();
+    const tempId = `t-${Date.now()}`;
+    const tempNumber = String(2700 + get().supportTickets.length + 1);
     const ticket: SupportTicket = {
-      id: `t-${Date.now()}`,
-      ticketNumber: nextNumber,
+      id: tempId,
+      ticketNumber: tempNumber,
       issueType,
-      description: description.trim(),
+      description: trimmed,
       dateLabel: formatTodayDayMonth(),
       status: "In Process",
     };
     set((state) => ({
       supportTickets: [ticket, ...state.supportTickets],
     }));
+
+    if (useAuthStore.getState().token) {
+      void matchService
+        .reportIssue({ issue: issueType, description: trimmed })
+        .then((res) => {
+          set((cur) => ({
+            supportTickets: cur.supportTickets.map((item) =>
+              item.id === tempId
+                ? { ...item, id: res.id, ticketNumber: res.ticket }
+                : item
+            ),
+          }));
+        })
+        .catch(() => {});
+    }
+
     return ticket;
   },
+
+  reset: () =>
+    set({
+      profiles: [],
+      savedIds: [],
+      savedProfiles: [],
+      appliedFilters: null,
+      preferences: DEFAULT_PREFERENCES,
+      preferencesSet: false,
+      isPaidMember: false,
+      activePlan: "free",
+      planExpiryLabel: "",
+      requests: [],
+      notifications: [],
+      supportTickets: [],
+      loadingProfiles: false,
+      loadingSaved: false,
+      loadingRequests: false,
+      loadingNotifications: false,
+      error: null,
+    }),
 }));

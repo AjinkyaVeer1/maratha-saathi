@@ -29,7 +29,7 @@ const ROLE_OPTIONS: RoleOption[] = [
     id: "self",
     title: "I am managing myself",
     description:
-      "You control your profile, message, and search preference on your own.",
+      "You control your profile, connect requests, and search preference on your own.",
     icon: "person-outline",
   },
   {
@@ -48,13 +48,13 @@ export default function SelectProfileScreen() {
   const canContinue = managedBy !== null;
 
   const handleNext = () => {
-  if (!canContinue) return;
-  if (managedBy === "family") {
-    router.push("/(auth)/family-relation");
-  } else {
-    router.push("/(auth)/register");
-  }
-};
+    if (!canContinue) return;
+    if (managedBy === "family") {
+      router.push("/(auth)/family-relation");
+    } else {
+      router.push("/(auth)/register");
+    }
+  };
 
   const handleLogin = () => {
     router.push("/(auth)/login");
@@ -134,8 +134,15 @@ export default function SelectProfileScreen() {
 
         <View style={styles.footer}>
           <Text style={styles.disclaimer}>
-            By continuing, you agree to our Terms of Service. Profiles are only
-            visible to verified Maratha community members.
+            By continuing, you agree to our{" "}
+            <Text
+              accessibilityRole="link"
+              onPress={() => router.push("/profile/terms")}
+              style={styles.termsLink}
+            >
+              Terms of Service
+            </Text>
+            . Profiles are only visible to verified Maratha community members.
           </Text>
 
           <Pressable
@@ -289,6 +296,11 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingHorizontal: SPACING.sm,
     marginBottom: SPACING.md,
+  },
+  termsLink: {
+    color: COLORS.accent,
+    fontWeight: "600",
+    textDecorationLine: "underline",
   },
   nextButton: {
     height: 52,

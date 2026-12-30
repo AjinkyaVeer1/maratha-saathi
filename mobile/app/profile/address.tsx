@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -24,8 +25,9 @@ import {
   getCountryNames,
   getStatesForCountry,
 } from "../../src/constants/locations";
-import { useProfile } from "../../src/context/ProfileContext";
 import { COLORS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
+import { useOnboardingStore } from "../../src/store/onboardingStore";
 
 type ActivePicker = "country" | "state" | "city" | null;
 
@@ -52,6 +54,8 @@ function isCustomSavedCity(
 
 export default function ProfileAddressScreen() {
   const { address, updateAddress } = useProfile();
+  const saving = useOnboardingStore((state) => state.saving);
+  const syncToBackend = useOnboardingStore((state) => state.syncToBackend);
 
   const [country, setCountry] = useState(address.country);
   const [stateName, setStateName] = useState(address.state);
@@ -73,6 +77,7 @@ export default function ProfileAddressScreen() {
 
   const [activePicker, setActivePicker] = useState<ActivePicker>(null);
   const [errors, setErrors] = useState<AddressErrors>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const countryOptions = useMemo(() => getCountryNames(), []);
   const selectedConfig = useMemo(
@@ -89,6 +94,7 @@ export default function ProfileAddressScreen() {
   );
 
   const clearErrors = (...keys: AddressFieldErrorKey[]) => {
+    if (saveError) setSaveError(null);
     setErrors((prev) => {
       let changed = false;
       const next = { ...prev };
@@ -211,8 +217,8 @@ export default function ProfileAddressScreen() {
     }
   };
 
-  const handleSave = () => {
-    if (!validate()) return;
+  const handleSave = async () => {
+    if (saving || !validate()) return;
 
     updateAddress({
       country,
@@ -223,7 +229,15 @@ export default function ProfileAddressScreen() {
       postalCode: postalCode.trim(),
     });
 
-    handleBack();
+    setSaveError(null);
+    try {
+      await syncToBackend();
+      handleBack();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Failed to save address."
+      );
+    }
   };
 
   const pickerTitle =
@@ -411,17 +425,33 @@ export default function ProfileAddressScreen() {
           </View>
         </ScrollView>
 
+        {saveError ? (
+          <View style={styles.errorBar}>
+            <Text style={styles.errorBarText} accessibilityRole="alert">
+              {saveError}
+            </Text>
+          </View>
+        ) : null}
+
         <View style={styles.footer}>
           <Pressable
-            onPress={handleSave}
+            onPress={() => {
+              void handleSave();
+            }}
+            disabled={saving}
             accessibilityRole="button"
             accessibilityLabel="Save Changes"
             style={({ pressed }) => [
               styles.saveBtn,
-              pressed && styles.pressed,
+              saving && styles.saveBtnDisabled,
+              !saving && pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.saveBtnText}>Save Changes</Text>
+            {saving ? (
+              <ActivityIndicator color="#FFFFFF" size="small" />
+            ) : (
+              <Text style={styles.saveBtnText}>Save Changes</Text>
+            )}
           </Pressable>
         </View>
       </KeyboardAvoidingView>
@@ -507,6 +537,19 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: "#C44106",
   },
+  errorBar: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  errorBarText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
+  },
   footer: {
     backgroundColor: COLORS.surface,
     borderTopWidth: 1,
@@ -521,6 +564,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
     alignItems: "center",
     justifyContent: "center",
+  },
+  saveBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
   },
   saveBtnText: {
     fontSize: 14.5,

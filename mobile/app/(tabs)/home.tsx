@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,11 +10,12 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { MatchCard } from "../../src/components/cards/MatchCard";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
 import { useProfile } from "../../src/context/ProfileContext";
 import { AiMatchFab } from "../../src/components/ai/AiMatchFab";
+import { useAuthStore } from "../../src/store/authStore";
 import {
   type AppliedFilters,
   filterProfiles,
@@ -65,6 +68,7 @@ function buildActiveChips(filters: AppliedFilters | null): ActiveChip[] {
 }
 
 export default function HomeScreen() {
+  const authUser = useAuthStore((state) => state.user);
   const fullName = useOnboardingStore((state) => state.basicInfo.fullName);
   const onboardingGender = useOnboardingStore(
     (state) => state.basicInfo.gender
@@ -80,17 +84,49 @@ export default function HomeScreen() {
   const preferencesSet = useMatchStore((state) => state.preferencesSet);
   const isPaidMember = useMatchStore((state) => state.isPaidMember);
   const notifications = useMatchStore((state) => state.notifications);
+  const loadingProfiles = useMatchStore((state) => state.loadingProfiles);
+  const error = useMatchStore((state) => state.error);
 
+  const fetchProfiles = useMatchStore((state) => state.fetchProfiles);
+  const fetchSaved = useMatchStore((state) => state.fetchSaved);
+  const fetchNotifications = useMatchStore((state) => state.fetchNotifications);
   const toggleSaved = useMatchStore((state) => state.toggleSaved);
   const setAppliedFilters = useMatchStore((state) => state.setAppliedFilters);
   const clearFilterKey = useMatchStore((state) => state.clearFilterKey);
 
   const [currentPage, setCurrentPage] = useState(1);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const firstName = fullName.trim().split(/\s+/)[0] || "Prathamesh";
+  const effectiveFullName = fullName.trim() || authUser?.name?.trim() || "";
+  const firstName = effectiveFullName.split(/\s+/)[0] || "Member";
+  const effectiveIsPaid = authUser
+    ? authUser.plan === "Silver" || authUser.plan === "Gold"
+    : isPaidMember;
+
   const hasUnread = notifications.some((n) => n.isUnread);
   const chips = useMemo(() => buildActiveChips(appliedFilters), [appliedFilters]);
   const isFiltered = chips.length > 0;
+
+  useFocusEffect(
+    useCallback(() => {
+      void fetchProfiles(appliedFilters);
+      void fetchSaved();
+      void fetchNotifications();
+    }, [fetchProfiles, fetchSaved, fetchNotifications, appliedFilters])
+  );
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        fetchProfiles(appliedFilters),
+        fetchSaved(),
+        fetchNotifications(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [fetchProfiles, fetchSaved, fetchNotifications, appliedFilters]);
 
   const filteredProfiles = useMemo(
     () => filterProfiles(profiles, appliedFilters, effectiveGender),
@@ -101,15 +137,16 @@ export default function HomeScreen() {
     1,
     Math.ceil(filteredProfiles.length / ITEMS_PER_PAGE)
   );
+  const safeCurrentPage = Math.min(currentPage, totalPages);
 
   useEffect(() => {
     setCurrentPage(1);
   }, [appliedFilters, targetMatchGender]);
 
   const pageProfiles = useMemo(() => {
-    const start = (currentPage - 1) * ITEMS_PER_PAGE;
+    const start = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
     return filteredProfiles.slice(start, start + ITEMS_PER_PAGE);
-  }, [filteredProfiles, currentPage]);
+  }, [filteredProfiles, safeCurrentPage]);
 
   const pageNumbers = useMemo(() => {
     const pages: number[] = [];
@@ -124,6 +161,15 @@ export default function HomeScreen() {
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              void handleRefresh();
+            }}
+            tintColor={COLORS.accent}
+          />
+        }
       >
         {/* Top Greeting & Actions */}
         <View style={styles.headerRow}>
@@ -168,6 +214,21 @@ export default function HomeScreen() {
             </Pressable>
           </View>
         </View>
+
+        {/* Error banner */}
+        {error ? (
+          <View style={styles.errorBanner}>
+            <Text style={styles.errorText}>{error}</Text>
+            <Pressable
+              onPress={() => {
+                void handleRefresh();
+              }}
+              hitSlop={8}
+            >
+              <Text style={styles.clearBtnText}>Retry</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {/* 11. Home: Set Partner Preferences banner (hidden once saved or filtered) */}
         {!preferencesSet && !isFiltered ? (
@@ -248,6 +309,11 @@ export default function HomeScreen() {
               <Text style={styles.emptyBtnText}>Complete Basic Info</Text>
             </Pressable>
           </View>
+        ) : loadingProfiles && profiles.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <ActivityIndicator size="large" color={COLORS.accent} />
+            <Text style={styles.emptySubtitle}>Loading matches...</Text>
+          </View>
         ) : pageProfiles.length > 0 ? (
           <View style={styles.cardsList}>
             {pageProfiles.map((profile) => (
@@ -255,7 +321,7 @@ export default function HomeScreen() {
                 key={profile.id}
                 profile={profile}
                 isSaved={savedIds.includes(profile.id)}
-                isPaidMember={isPaidMember}
+                isPaidMember={effectiveIsPaid}
                 onToggleSave={toggleSaved}
                 onUpgradePress={() => router.push("/plans")}
                 onCardPress={(item) =>
@@ -276,13 +342,23 @@ export default function HomeScreen() {
             />
             <Text style={styles.emptyTitle}>No profiles match</Text>
             <Text style={styles.emptySubtitle}>
-              Try widening your age, height, or location filters.
+              {isFiltered
+                ? "Try widening your age, height, or location filters."
+                : "No compatible profiles are available right now."}
             </Text>
             <Pressable
-              onPress={() => setAppliedFilters(null)}
+              onPress={() => {
+                if (isFiltered) {
+                  setAppliedFilters(null);
+                } else {
+                  void handleRefresh();
+                }
+              }}
               style={styles.emptyBtn}
             >
-              <Text style={styles.emptyBtnText}>Clear Filters</Text>
+              <Text style={styles.emptyBtnText}>
+                {isFiltered ? "Clear Filters" : "Refresh"}
+              </Text>
             </Pressable>
           </View>
         )}
@@ -291,7 +367,7 @@ export default function HomeScreen() {
         {filteredProfiles.length > 0 ? (
           <View style={styles.paginationRow}>
             <Pressable
-              disabled={currentPage === 1}
+              disabled={safeCurrentPage === 1}
               onPress={() => setCurrentPage((p) => Math.max(1, p - 1))}
               hitSlop={8}
               style={styles.pageArrow}
@@ -300,13 +376,13 @@ export default function HomeScreen() {
                 name="chevron-back"
                 size={16}
                 color={
-                  currentPage === 1 ? COLORS.placeholder : COLORS.textPrimary
+                  safeCurrentPage === 1 ? COLORS.placeholder : COLORS.textPrimary
                 }
               />
             </Pressable>
 
             {pageNumbers.map((num) => {
-              const active = num === currentPage;
+              const active = num === safeCurrentPage;
               return (
                 <Pressable
                   key={num}
@@ -326,7 +402,7 @@ export default function HomeScreen() {
             })}
 
             <Pressable
-              disabled={currentPage === totalPages}
+              disabled={safeCurrentPage === totalPages}
               onPress={() =>
                 setCurrentPage((p) => Math.min(totalPages, p + 1))
               }
@@ -337,7 +413,7 @@ export default function HomeScreen() {
                 name="chevron-forward"
                 size={16}
                 color={
-                  currentPage === totalPages
+                  safeCurrentPage === totalPages
                     ? COLORS.placeholder
                     : COLORS.textPrimary
                 }
@@ -407,6 +483,23 @@ const styles = StyleSheet.create({
     height: 7,
     borderRadius: 4,
     backgroundColor: COLORS.accent,
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.noticeBg,
+    borderWidth: 1,
+    borderColor: COLORS.noticeBorder,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12,
+    color: COLORS.error,
   },
   prefBanner: {
     flexDirection: "row",

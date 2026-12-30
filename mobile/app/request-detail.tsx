@@ -1,4 +1,6 @@
+import { useCallback, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Image,
   Linking,
@@ -10,20 +12,23 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import Svg, { Path } from "react-native-svg";
 import { COLORS, RADIUS, SPACING } from "../src/constants/theme";
+import { getProtectedMediaSource } from "../src/services/api";
+import { chatService } from "../src/services/chat.service";
+import { useAuthStore } from "../src/store/authStore";
 import { useMatchStore } from "../src/store/matchStore";
 
-// Sample numbers keyed by request ID until connected to the backend API
-// (in production, contact numbers should only be returned for accepted matches).
-const SAMPLE_CONTACTS: Record<string, string[]> = {
-  r1: ["9652314587", "7896532647"],
-  r2: ["9822451034", "9423011892"],
-  r3: ["9765120498", "9011223344"],
-};
-
-const FALLBACK_CONTACTS = ["9652314587", "7896532647"];
+interface PeerContactDetails {
+  conversationId: string;
+  peerId: string;
+  mobile: string;
+  email: string | null;
+  city: string | null;
+  familyRelation: string | null;
+  verified: boolean;
+}
 
 function SwastikaIcon({
   size = 18,
@@ -34,7 +39,6 @@ function SwastikaIcon({
 }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      {/* Traditional clockwise Hindu swastika */}
       <Path
         d="M12 4V20M4 12H20M12 4H20M20 12V20M12 20H4M4 12V4"
         stroke={color}
@@ -48,23 +52,108 @@ function SwastikaIcon({
 
 export default function RequestDetailScreen() {
   const params = useLocalSearchParams<{ requestId?: string }>();
+  const token = useAuthStore((state) => state.token);
   const requests = useMatchStore((state) => state.requests);
   const profiles = useMatchStore((state) => state.profiles);
+  const savedProfiles = useMatchStore((state) => state.savedProfiles);
+  const fetchRequests = useMatchStore((state) => state.fetchRequests);
+  const fetchProfileDetail = useMatchStore((state) => state.fetchProfileDetail);
+
+  const [peerContact, setPeerContact] = useState<PeerContactDetails | null>(
+    null
+  );
+  const [loading, setLoading] = useState(true);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const [failedAvatar, setFailedAvatar] = useState(false);
 
   const requestId =
     typeof params.requestId === "string" ? params.requestId : undefined;
 
+  const loadDetails = useCallback(async () => {
+    setLoading(true);
+    setContactError(null);
+    setFailedAvatar(false);
+
+    try {
+      await fetchRequests();
+      const latestRequests = useMatchStore.getState().requests;
+      const targetReq =
+        (requestId
+          ? latestRequests.find((item) => item.id === requestId)
+          : undefined) ??
+        latestRequests.find((item) => item.status === "accepted") ??
+        latestRequests[0];
+
+      if (!targetReq) {
+        setPeerContact(null);
+        return;
+      }
+
+      if (targetReq.status !== "accepted") {
+        setPeerContact(null);
+        await fetchProfileDetail(targetReq.profileId).catch(() => null);
+        return;
+      }
+
+      const [convRes] = await Promise.all([
+        chatService.getConversations(),
+        fetchProfileDetail(targetReq.profileId).catch(() => null),
+      ]);
+
+      const matched = convRes.conversations.find(
+        (c) => String(c.peer_id ?? "") === targetReq.profileId
+      );
+
+      if (matched) {
+        setPeerContact({
+          conversationId: String(matched.id ?? ""),
+          peerId: String(matched.peer_id ?? ""),
+          mobile:
+            typeof matched.peer_mobile === "string"
+              ? matched.peer_mobile.trim()
+              : "",
+          email:
+            typeof matched.peer_email === "string" && matched.peer_email.trim()
+              ? matched.peer_email.trim()
+              : null,
+          city:
+            typeof matched.peer_city === "string" && matched.peer_city.trim()
+              ? matched.peer_city.trim()
+              : null,
+          familyRelation:
+            typeof matched.peer_family_relation === "string" &&
+            matched.peer_family_relation.trim()
+              ? matched.peer_family_relation.trim()
+              : null,
+          verified: matched.peer_verified === "Verified",
+        });
+      } else {
+        setPeerContact(null);
+      }
+    } catch (err) {
+      setContactError(
+        err instanceof Error ? err.message : "Could not load contact details."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchRequests, fetchProfileDetail, requestId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadDetails();
+    }, [loadDetails])
+  );
+
   const request =
-    requests.find((item) => item.id === requestId) ??
+    (requestId ? requests.find((item) => item.id === requestId) : undefined) ??
     requests.find((item) => item.status === "accepted") ??
     requests[0];
 
   const profile = request
-    ? profiles.find((p) => p.id === request.profileId)
+    ? (profiles.find((p) => p.id === request.profileId) ??
+      savedProfiles.find((p) => p.id === request.profileId))
     : undefined;
-
-  const contactNumbers =
-    (request && SAMPLE_CONTACTS[request.id]) || FALLBACK_CONTACTS;
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -75,8 +164,16 @@ export default function RequestDetailScreen() {
   };
 
   const handleCall = (number: string) => {
-    Linking.openURL(`tel:${number}`).catch(() => {
+    const digits = number.replace(/[^\d+]/g, "");
+    if (!digits) return;
+    Linking.openURL(`tel:${digits}`).catch(() => {
       Alert.alert("Cannot place call", `Phone number: ${number}`);
+    });
+  };
+
+  const handleEmail = (email: string) => {
+    Linking.openURL(`mailto:${encodeURIComponent(email)}`).catch(() => {
+      Alert.alert("Cannot open email", `Email address: ${email}`);
     });
   };
 
@@ -96,9 +193,19 @@ export default function RequestDetailScreen() {
     const name = request?.name ?? "this match";
     Alert.alert(
       "Check Guna Milan",
-      `Kundli / Ashtakoota compatibility matching for ${name} will open here once wired up.`
+      `Kundli compatibility for ${name} will appear here once horoscope details and the Guna Milan matrix are configured.`
     );
   };
+
+  if (loading && !request) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
+        <View style={styles.emptyWrap}>
+          <ActivityIndicator size="large" color={COLORS.accent} />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   if (!request) {
     return (
@@ -112,6 +219,13 @@ export default function RequestDetailScreen() {
       </SafeAreaView>
     );
   }
+
+  const displayAge = request.age > 0 ? request.age : (profile?.age ?? 0);
+  const displayHeight = request.heightLabel || profile?.heightLabel || "";
+  const displayCity = request.city || profile?.city || peerContact?.city || "";
+  const displayEducation = request.education || profile?.education || "";
+  const serverMediaId =
+    !failedAvatar && profile?.primaryPhotoId ? profile.primaryPhotoId : null;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -135,7 +249,14 @@ export default function RequestDetailScreen() {
             />
           </Pressable>
 
-          {request.photoUrl ? (
+          {serverMediaId ? (
+            <Image
+              source={getProtectedMediaSource(serverMediaId, token)}
+              style={styles.avatar}
+              resizeMode="cover"
+              onError={() => setFailedAvatar(true)}
+            />
+          ) : request.photoUrl ? (
             <Image
               source={{ uri: request.photoUrl }}
               style={styles.avatar}
@@ -149,41 +270,50 @@ export default function RequestDetailScreen() {
 
           <View style={styles.headerInfo}>
             <Text numberOfLines={1} style={styles.nameText}>
-              {request.name}, {request.age}
+              {request.name}
+              {displayAge > 0 ? `, ${displayAge}` : ""}
             </Text>
 
-            <View style={styles.metaRow}>
-              <View style={styles.metaItem}>
-                <Ionicons
-                  name="resize-outline"
-                  size={12}
-                  color={COLORS.textSecondary}
-                />
-                <Text style={styles.metaText}>{request.heightLabel}</Text>
-              </View>
+            {displayHeight || displayCity || displayEducation ? (
+              <View style={styles.metaRow}>
+                {displayHeight ? (
+                  <View style={styles.metaItem}>
+                    <Ionicons
+                      name="resize-outline"
+                      size={12}
+                      color={COLORS.textSecondary}
+                    />
+                    <Text style={styles.metaText}>{displayHeight}</Text>
+                  </View>
+                ) : null}
 
-              <View style={styles.metaItem}>
-                <Ionicons
-                  name="location-outline"
-                  size={12}
-                  color={COLORS.textSecondary}
-                />
-                <Text numberOfLines={1} style={styles.metaText}>
-                  {request.city}
-                </Text>
-              </View>
+                {displayCity ? (
+                  <View style={styles.metaItem}>
+                    <Ionicons
+                      name="location-outline"
+                      size={12}
+                      color={COLORS.textSecondary}
+                    />
+                    <Text numberOfLines={1} style={styles.metaText}>
+                      {displayCity}
+                    </Text>
+                  </View>
+                ) : null}
 
-              <View style={[styles.metaItem, styles.metaItemFlex]}>
-                <Ionicons
-                  name="school-outline"
-                  size={12}
-                  color={COLORS.textSecondary}
-                />
-                <Text numberOfLines={1} style={styles.metaText}>
-                  {request.education}
-                </Text>
+                {displayEducation ? (
+                  <View style={[styles.metaItem, styles.metaItemFlex]}>
+                    <Ionicons
+                      name="school-outline"
+                      size={12}
+                      color={COLORS.textSecondary}
+                    />
+                    <Text numberOfLines={1} style={styles.metaText}>
+                      {displayEducation}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
-            </View>
+            ) : null}
 
             <Pressable
               onPress={handleViewProfile}
@@ -202,24 +332,86 @@ export default function RequestDetailScreen() {
         <View style={styles.contactCard}>
           <Text style={styles.contactTitle}>Contact Details</Text>
 
-          <View style={styles.phoneRow}>
-            {contactNumbers.map((num, index) => (
-              <View key={num} style={styles.phoneItem}>
+          {loading ? (
+            <ActivityIndicator
+              size="small"
+              color={COLORS.accent}
+              style={styles.cardLoader}
+            />
+          ) : contactError ? (
+            <View style={styles.contactStateRow}>
+              <Text style={styles.contactNote}>{contactError}</Text>
+              <Pressable
+                onPress={() => {
+                  void loadDetails();
+                }}
+                hitSlop={8}
+              >
+                <Text style={styles.retryText}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : request.status !== "accepted" ? (
+            <Text style={styles.contactNote}>
+              Contact details are shared automatically once this connect request
+              is accepted.
+            </Text>
+          ) : peerContact && (peerContact.mobile || peerContact.email) ? (
+            <View style={styles.contactValues}>
+              {peerContact.mobile ? (
                 <Pressable
-                  onPress={() => handleCall(num)}
+                  onPress={() => handleCall(peerContact.mobile)}
                   hitSlop={6}
                   accessibilityRole="link"
-                  accessibilityLabel={`Call ${num}`}
-                  style={({ pressed }) => [pressed && styles.pressed]}
+                  accessibilityLabel={`Call ${peerContact.mobile}`}
+                  style={({ pressed }) => [
+                    styles.contactValueRow,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <Text style={styles.contactNumber}>{num}</Text>
+                  <Ionicons
+                    name="call-outline"
+                    size={16}
+                    color={COLORS.accent}
+                  />
+                  <Text selectable style={styles.contactNumber}>
+                    {peerContact.mobile}
+                  </Text>
                 </Pressable>
-                {index < contactNumbers.length - 1 ? (
-                  <Text style={styles.contactSeparator}>/</Text>
-                ) : null}
-              </View>
-            ))}
-          </View>
+              ) : null}
+
+              {peerContact.email ? (
+                <Pressable
+                  onPress={() => handleEmail(peerContact.email!)}
+                  hitSlop={6}
+                  accessibilityRole="link"
+                  accessibilityLabel={`Email ${peerContact.email}`}
+                  style={({ pressed }) => [
+                    styles.contactValueRow,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Ionicons
+                    name="mail-outline"
+                    size={16}
+                    color={COLORS.accent}
+                  />
+                  <Text selectable style={styles.contactEmail}>
+                    {peerContact.email}
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {peerContact.familyRelation ? (
+                <Text style={styles.contactNote}>
+                  Managed by: {peerContact.familyRelation}
+                </Text>
+              ) : null}
+            </View>
+          ) : (
+            <Text style={styles.contactNote}>
+              Contact details are currently unavailable for this match.
+            </Text>
+          )}
         </View>
 
         {/* Check Guna Milan Button */}
@@ -322,7 +514,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     paddingHorizontal: 18,
     paddingVertical: 18,
-    gap: 8,
+    gap: 10,
     shadowColor: "#1F1617",
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.03,
@@ -334,26 +526,43 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: COLORS.textPrimary,
   },
-  phoneRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
+  cardLoader: {
+    alignSelf: "flex-start",
   },
-  phoneItem: {
+  contactStateRow: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  contactValues: {
+    gap: 8,
+  },
+  contactValueRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   contactNumber: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: "700",
     color: COLORS.textPrimary,
     letterSpacing: 0.2,
   },
-  contactSeparator: {
-    fontSize: 14,
-    fontWeight: "700",
+  contactEmail: {
+    fontSize: 13.5,
+    fontWeight: "600",
     color: COLORS.textPrimary,
-    marginHorizontal: 2,
+  },
+  contactNote: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: COLORS.textSecondary,
+  },
+  retryText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: COLORS.accent,
   },
   gunaBtn: {
     marginTop: SPACING.md,

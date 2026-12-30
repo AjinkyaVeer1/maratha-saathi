@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,24 +9,119 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { COLORS, RADIUS, SPACING } from "../src/constants/theme";
+import { paymentService } from "../src/services/payment.service";
+import { useAuthStore } from "../src/store/authStore";
 import {
   type MembershipPlanId,
+  type PlanConfig,
   PLAN_OPTIONS,
   useMatchStore,
 } from "../src/store/matchStore";
 
-export default function UpgradePlanScreen() {
-  const activePlan = useMatchStore((state) => state.activePlan);
+function formatDurationLabel(days: number): {
+  durationMonths: number;
+  durationLabel: string;
+  validityLabel: string;
+} {
+  if (days <= 0) {
+    return {
+      durationMonths: 0,
+      durationLabel: "forever",
+      validityLabel: "Free forever",
+    };
+  }
+  if (days === 180) {
+    return {
+      durationMonths: 6,
+      durationLabel: "6 months",
+      validityLabel: "Valid for 6 months",
+    };
+  }
+  if (days === 365) {
+    return {
+      durationMonths: 12,
+      durationLabel: "12 months",
+      validityLabel: "Valid for 12 months",
+    };
+  }
+  const approxMonths = Math.max(1, Math.round(days / 30));
+  return {
+    durationMonths: approxMonths,
+    durationLabel: `${days} days`,
+    validityLabel: `Valid for ${days} days`,
+  };
+}
 
-  const [selectedPlan, setSelectedPlan] = useState<Exclude<MembershipPlanId, "free">>(
-    activePlan === "gold" ? "gold" : "silver"
+export default function UpgradePlanScreen() {
+  const authUser = useAuthStore((state) => state.user);
+  const storeActivePlan = useMatchStore((state) => state.activePlan);
+
+  const activePlan: MembershipPlanId = authUser
+    ? authUser.plan === "Gold"
+      ? "gold"
+      : authUser.plan === "Silver"
+        ? "silver"
+        : "free"
+    : storeActivePlan;
+
+  const [plans, setPlans] = useState<PlanConfig[]>(PLAN_OPTIONS);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedPlan, setSelectedPlan] = useState<
+    Exclude<MembershipPlanId, "free">
+  >(activePlan === "gold" ? "gold" : "silver");
+
+  const loadPlans = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await paymentService.getPlans();
+      if (res.plans.length > 0) {
+        const mapped: PlanConfig[] = res.plans.map((p) => {
+          const id = p.code.toLowerCase() as MembershipPlanId;
+          const fallback = PLAN_OPTIONS.find((item) => item.id === id);
+          const duration = formatDurationLabel(p.durationDays);
+          return {
+            id,
+            name: id === "free" ? "Free Plan" : p.code,
+            price: p.priceInr,
+            durationMonths: duration.durationMonths,
+            durationLabel: duration.durationLabel,
+            validityLabel: duration.validityLabel,
+            badge:
+              id === "silver"
+                ? "Most Popular"
+                : id === "gold"
+                  ? "Best Value"
+                  : undefined,
+            features:
+              p.features.length > 0 ? p.features : (fallback?.features ?? []),
+          };
+        });
+        setPlans(mapped);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not refresh live plan prices."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadPlans();
+    }, [loadPlans])
   );
 
-  const freePlan = PLAN_OPTIONS[0];
-  const silverPlan = PLAN_OPTIONS[1];
-  const goldPlan = PLAN_OPTIONS[2];
+  const freePlan = plans.find((p) => p.id === "free") ?? PLAN_OPTIONS[0];
+  const silverPlan = plans.find((p) => p.id === "silver") ?? PLAN_OPTIONS[1];
+  const goldPlan = plans.find((p) => p.id === "gold") ?? PLAN_OPTIONS[2];
   const chosenConfig = selectedPlan === "gold" ? goldPlan : silverPlan;
 
   const handleContinue = () => {
@@ -48,12 +144,33 @@ export default function UpgradePlanScreen() {
           <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
         </Pressable>
         <Text style={styles.title}>Upgrade Plan</Text>
+        {loading ? (
+          <ActivityIndicator
+            size="small"
+            color={COLORS.accent}
+            style={styles.headerLoader}
+          />
+        ) : null}
       </View>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {error ? (
+          <View style={styles.errorBanner}>
+            <Text style={styles.errorText}>{error}</Text>
+            <Pressable
+              onPress={() => {
+                void loadPlans();
+              }}
+              hitSlop={8}
+            >
+              <Text style={styles.retryText}>Retry</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         {/* Free Plan Card */}
         <View style={styles.freeCard}>
           <View style={styles.cardTopRow}>
@@ -232,10 +349,36 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   title: {
+    flex: 1,
     fontSize: 22,
     fontWeight: "700",
     color: COLORS.textPrimary,
     letterSpacing: -0.3,
+  },
+  headerLoader: {
+    marginLeft: 8,
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.noticeBg,
+    borderWidth: 1,
+    borderColor: COLORS.noticeBorder,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12,
+    color: COLORS.error,
+  },
+  retryText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.accent,
   },
   scrollContent: {
     paddingHorizontal: SPACING.md,

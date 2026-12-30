@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -39,25 +40,56 @@ import {
 export default function EditAboutScreen() {
   const basicInfo = useOnboardingStore((state) => state.basicInfo);
   const updateBasicInfo = useOnboardingStore((state) => state.updateBasicInfo);
+  const saving = useOnboardingStore((state) => state.saving);
+  const syncToBackend = useOnboardingStore((state) => state.syncToBackend);
 
   const [draft, setDraft] = useState<BasicInfoData>({ ...basicInfo });
   const [dobOpen, setDobOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  const patch = (next: Partial<BasicInfoData>) =>
+  const patch = (next: Partial<BasicInfoData>) => {
+    if (saveError) setSaveError(null);
     setDraft((prev) => ({ ...prev, ...next }));
+  };
 
-  const handleSave = () => {
-    // TODO: PATCH /api/profile/basic-info
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/profile/edit");
+    }
+  };
+
+  const handleSave = async () => {
+    if (saving) return;
+
+    const trimmedEmail = draft.email.trim();
+    if (
+      trimmedEmail &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)
+    ) {
+      setSaveError("Enter a valid email address.");
+      return;
+    }
+
+    setSaveError(null);
     updateBasicInfo(draft);
-    router.back();
+    try {
+      await syncToBackend();
+      handleBack();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Failed to save profile details."
+      );
+    }
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={handleBack}
           hitSlop={12}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -79,14 +111,14 @@ export default function EditAboutScreen() {
         >
           <FormInput
             label="Full Name"
-            placeholder="Prathamesh Patil"
+            placeholder="Full Name"
             value={draft.fullName}
             onChangeText={(fullName) => patch({ fullName })}
           />
 
           <FormInput
             label="Email"
-            placeholder="e.g. prathameshpatil@gmail.com"
+            placeholder="e.g. name@example.com"
             keyboardType="email-address"
             autoCapitalize="none"
             value={draft.email}
@@ -280,13 +312,32 @@ export default function EditAboutScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {saveError ? (
+        <View style={styles.errorBar}>
+          <Text style={styles.errorText} accessibilityRole="alert">
+            {saveError}
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.footer}>
         <Pressable
-          onPress={handleSave}
+          onPress={() => {
+            void handleSave();
+          }}
+          disabled={saving}
           accessibilityRole="button"
-          style={({ pressed }) => [styles.saveBtn, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.saveBtn,
+            saving && styles.saveBtnDisabled,
+            !saving && pressed && styles.pressed,
+          ]}
         >
-          <Text style={styles.saveBtnText}>Save</Text>
+          {saving ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={styles.saveBtnText}>Save</Text>
+          )}
         </Pressable>
       </View>
 
@@ -367,6 +418,19 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
   },
   placeholderText: { color: COLORS.placeholder },
+  errorBar: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  errorText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
+  },
   footer: {
     paddingHorizontal: SPACING.md,
     paddingTop: 12,
@@ -381,6 +445,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
     alignItems: "center",
     justifyContent: "center",
+  },
+  saveBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
   },
   saveBtnText: {
     fontSize: 15,

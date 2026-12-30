@@ -59,6 +59,20 @@ export default function TabsLayout() {
       />
 
       <Tabs.Screen
+        name="chat"
+        options={{
+          title: "Contacts",
+          tabBarIcon: ({ size, focused }) => (
+            <Ionicons
+              name={focused ? "people" : "people-outline"}
+              size={size}
+              color={focused ? COLORS.accent : COLORS.textSecondary}
+            />
+          ),
+        }}
+      />
+
+      <Tabs.Screen
         name="saved"
         options={{
           title: "Saved",
@@ -86,13 +100,9 @@ export default function TabsLayout() {
         }}
       />
 
-      {/* Hidden tab route so bottom bar remains visible on Notifications */}
+      {/* Hidden tab routes so the bottom bar stays visible when pushed */}
       <Tabs.Screen name="notifications" options={{ href: null }} />
-
-      {/* Hide 0-byte leftover scaffold files from the tab bar */}
       <Tabs.Screen name="search" options={{ href: null }} />
-      <Tabs.Screen name="interests" options={{ href: null }} />
-      <Tabs.Screen name="chat" options={{ href: null }} />
     </Tabs>
   );
 }

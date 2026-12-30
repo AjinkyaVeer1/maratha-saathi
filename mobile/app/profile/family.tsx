@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -40,24 +41,52 @@ export default function EditFamilyScreen() {
   const relation = useOnboardingStore((state) => state.relation);
   const family = useOnboardingStore((state) => state.family);
   const updateFamily = useOnboardingStore((state) => state.updateFamily);
+  const saving = useOnboardingStore((state) => state.saving);
+  const syncToBackend = useOnboardingStore((state) => state.syncToBackend);
 
   const [draft, setDraft] = useState<FamilyData>({ ...family });
+  const [saveError, setSaveError] = useState<string | null>(null);
   const copy = getProfileCopy(managedBy, relation);
 
-  const patch = (next: Partial<FamilyData>) =>
+  const patch = (next: Partial<FamilyData>) => {
+    if (saveError) setSaveError(null);
     setDraft((prev) => ({ ...prev, ...next }));
+  };
 
-  const handleSave = () => {
-    // TODO: PATCH /api/profile/family
-    updateFamily(draft);
-    router.back();
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/profile/edit");
+    }
+  };
+
+  const handleSave = async () => {
+    if (saving) return;
+
+    const digits = draft.parentMobile.replace(/\D/g, "");
+    if (digits && !/^[6-9]\d{9}$/.test(digits)) {
+      setSaveError("Enter a valid 10-digit parent mobile number.");
+      return;
+    }
+
+    setSaveError(null);
+    updateFamily({ ...draft, parentMobile: digits });
+    try {
+      await syncToBackend();
+      handleBack();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Failed to save family details."
+      );
+    }
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={handleBack}
           hitSlop={12}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -197,13 +226,32 @@ export default function EditFamilyScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {saveError ? (
+        <View style={styles.errorBar}>
+          <Text style={styles.errorText} accessibilityRole="alert">
+            {saveError}
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.footer}>
         <Pressable
-          onPress={handleSave}
+          onPress={() => {
+            void handleSave();
+          }}
+          disabled={saving}
           accessibilityRole="button"
-          style={({ pressed }) => [styles.saveBtn, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.saveBtn,
+            saving && styles.saveBtnDisabled,
+            !saving && pressed && styles.pressed,
+          ]}
         >
-          <Text style={styles.saveBtnText}>Save</Text>
+          {saving ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={styles.saveBtnText}>Save</Text>
+          )}
         </Pressable>
       </View>
     </SafeAreaView>
@@ -260,6 +308,19 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: 12,
   },
+  errorBar: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  errorText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
+  },
   footer: {
     paddingHorizontal: SPACING.md,
     paddingTop: 12,
@@ -274,6 +335,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
     alignItems: "center",
     justifyContent: "center",
+  },
+  saveBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
   },
   saveBtnText: {
     fontSize: 15,

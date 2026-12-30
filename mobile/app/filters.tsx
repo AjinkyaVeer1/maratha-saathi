@@ -24,6 +24,7 @@ import {
 } from "../src/constants/options";
 import { COLORS, RADIUS, SPACING } from "../src/constants/theme";
 import {
+  type AppliedFilters,
   DEFAULT_AGE_RANGE,
   DEFAULT_HEIGHT_RANGE,
   formatHeightDots,
@@ -64,6 +65,7 @@ function ChipGroup({ label, options, value, onSelect }: ChipGroupProps) {
 export default function FiltersScreen() {
   const appliedFilters = useMatchStore((state) => state.appliedFilters);
   const setAppliedFilters = useMatchStore((state) => state.setAppliedFilters);
+  const fetchProfiles = useMatchStore((state) => state.fetchProfiles);
 
   const [scrollEnabled, setScrollEnabled] = useState(true);
 
@@ -85,6 +87,14 @@ export default function FiltersScreen() {
   const [education, setEducation] = useState(appliedFilters?.education ?? "");
   const [earning, setEarning] = useState(appliedFilters?.earning ?? "");
 
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(tabs)/home");
+    }
+  };
+
   const handleReset = () => {
     setAgeRange(DEFAULT_AGE_RANGE);
     setHeightRange(DEFAULT_HEIGHT_RANGE);
@@ -98,10 +108,11 @@ export default function FiltersScreen() {
     setEducation("");
     setEarning("");
     setAppliedFilters(null);
+    void fetchProfiles(null);
   };
 
   const handleApply = () => {
-    setAppliedFilters({
+    const nextFilters: AppliedFilters = {
       ageRange,
       heightRange,
       diet,
@@ -113,8 +124,10 @@ export default function FiltersScreen() {
       city,
       education,
       earning,
-    });
-    router.back();
+    };
+    setAppliedFilters(nextFilters);
+    void fetchProfiles(nextFilters);
+    handleBack();
   };
 
   return (
@@ -122,7 +135,7 @@ export default function FiltersScreen() {
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <Pressable
-            onPress={() => router.back()}
+            onPress={handleBack}
             hitSlop={12}
             style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
           >

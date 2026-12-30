@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Image,
   Pressable,
@@ -11,33 +12,113 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
+import {
+  getProtectedMediaSource,
+  mobileRequest,
+} from "../../src/services/api";
+import { profileService } from "../../src/services/profile.service";
+import { uploadService } from "../../src/services/upload.service";
+import { useAuthStore } from "../../src/store/authStore";
 import {
   type PhotoVisibility,
   useOnboardingStore,
 } from "../../src/store/onboardingStore";
+
+type AllowedMime = "image/jpeg" | "image/png" | "image/webp";
+
+type PhotoSlot =
+  | { kind: "empty" }
+  | { kind: "server"; mediaId: string }
+  | { kind: "local"; uri: string; mimeType: AllowedMime; fileName: string };
+
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const VISIBILITY_OPTIONS: Array<{ value: PhotoVisibility; label: string }> = [
   { value: "all", label: "Visible to all members" },
   { value: "premium", label: "Visible to premium members" },
 ];
 
+function resolveMimeType(asset: ImagePicker.ImagePickerAsset): AllowedMime {
+  const raw = (asset.mimeType ?? "").toLowerCase();
+  if (raw === "image/png") return "image/png";
+  if (raw === "image/webp") return "image/webp";
+  if (raw === "image/jpeg" || raw === "image/jpg") return "image/jpeg";
+
+  const name = (asset.fileName ?? asset.uri ?? "").toLowerCase();
+  if (name.endsWith(".png")) return "image/png";
+  if (name.endsWith(".webp")) return "image/webp";
+  return "image/jpeg";
+}
+
+function extForMime(mime: AllowedMime): string {
+  return mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
+}
+
+function buildSlotsFromMedia(media: Array<Record<string, unknown>>): PhotoSlot[] {
+  const serverPhotos = media.filter((m) => m.kind === "photo").slice(0, 3);
+  const out: PhotoSlot[] = [
+    { kind: "empty" },
+    { kind: "empty" },
+    { kind: "empty" },
+  ];
+  serverPhotos.forEach((item, idx) => {
+    if (item.id) {
+      out[idx] = { kind: "server", mediaId: String(item.id) };
+    }
+  });
+  return out;
+}
+
 export default function ManagePhotosScreen() {
-  const photos = useOnboardingStore((state) => state.photos);
+  const token = useAuthStore((state) => state.token);
+  const user = useAuthStore((state) => state.user);
+  const { profile, media, refreshProfile } = useProfile();
+
   const photoVisibility = useOnboardingStore((state) => state.photoVisibility);
   const setPhotos = useOnboardingStore((state) => state.setPhotos);
   const setPhotoVisibility = useOnboardingStore(
     (state) => state.setPhotoVisibility
   );
 
-  const [draftPhotos, setDraftPhotos] = useState<(string | null)[]>([
-    ...photos,
-  ]);
+  const [slots, setSlots] = useState<PhotoSlot[]>(() =>
+    buildSlotsFromMedia(media)
+  );
+  const [removedServerIds, setRemovedServerIds] = useState<string[]>([]);
   const [draftVisibility, setDraftVisibility] =
     useState<PhotoVisibility>(photoVisibility);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!dirty && !saving) {
+        void refreshProfile();
+      }
+    }, [dirty, saving, refreshProfile])
+  );
+
+  useEffect(() => {
+    if (!dirty && !saving) {
+      setSlots(buildSlotsFromMedia(media));
+      setDraftVisibility(photoVisibility);
+    }
+  }, [media, photoVisibility, dirty, saving]);
+
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(tabs)/profile");
+    }
+  };
 
   const handlePickPhoto = async (index: number) => {
+    if (saving) return;
+
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       Alert.alert(
@@ -53,37 +134,162 @@ export default function ManagePhotosScreen() {
       quality: 0.85,
     });
 
-    if (!result.canceled && result.assets[0]) {
-      setDraftPhotos((prev) => {
-        const next = [...prev];
-        next[index] = result.assets[0].uri;
-        return next;
-      });
+    if (result.canceled || !result.assets[0]) return;
+    const asset = result.assets[0];
+    if (asset.fileSize && asset.fileSize > MAX_UPLOAD_BYTES) {
+      Alert.alert(
+        "File too large",
+        "Please choose an image smaller than 5 MB."
+      );
+      return;
     }
-  };
 
-  const handleRemovePhoto = (index: number) => {
-    setDraftPhotos((prev) => {
+    const mimeType = resolveMimeType(asset);
+    const fileName =
+      asset.fileName ?? `photo-${Date.now()}.${extForMime(mimeType)}`;
+
+    setSaveError(null);
+    setDirty(true);
+
+    const existingSlot = slots[index];
+    if (existingSlot.kind === "server") {
+      setRemovedServerIds((prev) =>
+        prev.includes(existingSlot.mediaId)
+          ? prev
+          : [...prev, existingSlot.mediaId]
+      );
+    }
+
+    setSlots((prev) => {
       const next = [...prev];
-      next[index] = null;
+      next[index] = { kind: "local", uri: asset.uri, mimeType, fileName };
       return next;
     });
   };
 
-  const handleSave = () => {
-    // TODO: upload changed photos + PATCH /api/profile/photo-visibility
-    setPhotos(draftPhotos);
-    setPhotoVisibility(draftVisibility);
-    router.back();
+  const handleRemovePhoto = (index: number) => {
+    if (saving) return;
+    const existingSlot = slots[index];
+    if (existingSlot.kind === "empty") return;
+
+    setSaveError(null);
+    setDirty(true);
+
+    if (existingSlot.kind === "server") {
+      setRemovedServerIds((prev) =>
+        prev.includes(existingSlot.mediaId)
+          ? prev
+          : [...prev, existingSlot.mediaId]
+      );
+    }
+
+    setSlots((prev) => {
+      const next = [...prev];
+      next[index] = { kind: "empty" };
+      return next;
+    });
   };
 
-  const mainPhoto = draftPhotos[0] ?? null;
+  const handleSave = async () => {
+    if (saving) return;
+    if (!user?.id) {
+      setSaveError("Session expired. Please log in again.");
+      return;
+    }
+
+    setSaving(true);
+    setSaveError(null);
+
+    let pendingRemovals = [...removedServerIds];
+    let currentSlots = [...slots];
+
+    try {
+      // 1. Delete removed/replaced server photos first so we never hit the 3-photo limit
+      for (const mediaId of removedServerIds) {
+        await mobileRequest(`/media/${encodeURIComponent(mediaId)}`, {
+          method: "DELETE",
+        });
+        pendingRemovals = pendingRemovals.filter((id) => id !== mediaId);
+        setRemovedServerIds(pendingRemovals);
+      }
+
+      // 2. Upload newly picked local images
+      for (let i = 0; i < currentSlots.length; i += 1) {
+        const slot = currentSlots[i];
+        if (slot.kind !== "local") continue;
+
+        const uploaded = await uploadService.uploadImage({
+          uri: slot.uri,
+          memberId: user.id,
+          kind: "photo",
+          mimeType: slot.mimeType,
+          fileName: slot.fileName,
+        });
+
+        currentSlots = currentSlots.map((item, idx) =>
+          idx === i ? { kind: "server", mediaId: uploaded.id } : item
+        );
+        setSlots(currentSlots);
+      }
+
+      // 3. Merge photoVisibility into existing privacy_prefs_json so other settings stay intact
+      const existingPrivacy =
+        profile?.privacyPrefs && typeof profile.privacyPrefs === "object"
+          ? (profile.privacyPrefs as Record<string, unknown>)
+          : {};
+
+      await profileService.updatePrivacy({
+        ...existingPrivacy,
+        photoVisibility: draftVisibility,
+      });
+
+      setPhotoVisibility(draftVisibility);
+      setPhotos([null, null, null]);
+      setDirty(false);
+      await refreshProfile().catch(() => {});
+      handleBack();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Could not save photos. Please try again."
+      );
+      await refreshProfile().catch(() => {});
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const renderSlotImage = (slot: PhotoSlot) => {
+    if (slot.kind === "local") {
+      return (
+        <Image
+          source={{ uri: slot.uri }}
+          style={styles.photoFill}
+          resizeMode="cover"
+        />
+      );
+    }
+    if (slot.kind === "server") {
+      return (
+        <Image
+          source={getProtectedMediaSource(slot.mediaId, token)}
+          style={styles.photoFill}
+          resizeMode="cover"
+        />
+      );
+    }
+    return null;
+  };
+
+  const mainSlot = slots[0];
+  const hasMain = mainSlot.kind !== "empty";
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={handleBack}
           hitSlop={12}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -100,18 +306,16 @@ export default function ManagePhotosScreen() {
       >
         {/* Main Photo Slot */}
         <Pressable
-          onPress={() => handlePickPhoto(0)}
+          onPress={() => {
+            void handlePickPhoto(0);
+          }}
           accessibilityRole="button"
-          accessibilityLabel={mainPhoto ? "Change main photo" : "Add main photo"}
-          style={[styles.mainSlot, !mainPhoto && styles.mainSlotEmpty]}
+          accessibilityLabel={hasMain ? "Change main photo" : "Add main photo"}
+          style={[styles.mainSlot, !hasMain && styles.mainSlotEmpty]}
         >
-          {mainPhoto ? (
+          {hasMain ? (
             <>
-              <Image
-                source={{ uri: mainPhoto }}
-                style={styles.photoFill}
-                resizeMode="cover"
-              />
+              {renderSlotImage(mainSlot)}
               <Pressable
                 onPress={(e) => {
                   e.stopPropagation();
@@ -137,24 +341,25 @@ export default function ManagePhotosScreen() {
         {/* Secondary Photo Slots */}
         <View style={styles.secondaryRow}>
           {[1, 2].map((slotIndex) => {
-            const uri = draftPhotos[slotIndex] ?? null;
+            const slot = slots[slotIndex];
+            const filled = slot.kind !== "empty";
             return (
               <Pressable
                 key={slotIndex}
-                onPress={() => handlePickPhoto(slotIndex)}
+                onPress={() => {
+                  void handlePickPhoto(slotIndex);
+                }}
                 accessibilityRole="button"
                 accessibilityLabel={
-                  uri ? `Change photo ${slotIndex + 1}` : `Add photo ${slotIndex + 1}`
+                  filled
+                    ? `Change photo ${slotIndex + 1}`
+                    : `Add photo ${slotIndex + 1}`
                 }
                 style={styles.secondarySlot}
               >
-                {uri ? (
+                {filled ? (
                   <>
-                    <Image
-                      source={{ uri }}
-                      style={styles.photoFill}
-                      resizeMode="cover"
-                    />
+                    {renderSlotImage(slot)}
                     <Pressable
                       onPress={(e) => {
                         e.stopPropagation();
@@ -190,7 +395,10 @@ export default function ManagePhotosScreen() {
             return (
               <Pressable
                 key={option.value}
-                onPress={() => setDraftVisibility(option.value)}
+                onPress={() => {
+                  setDirty(true);
+                  setDraftVisibility(option.value);
+                }}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: selected }}
                 style={({ pressed }) => [
@@ -216,13 +424,32 @@ export default function ManagePhotosScreen() {
         </View>
       </ScrollView>
 
+      {saveError ? (
+        <View style={styles.errorBar}>
+          <Text style={styles.errorText} accessibilityRole="alert">
+            {saveError}
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.footer}>
         <Pressable
-          onPress={handleSave}
+          onPress={() => {
+            void handleSave();
+          }}
+          disabled={saving}
           accessibilityRole="button"
-          style={({ pressed }) => [styles.saveBtn, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.saveBtn,
+            saving && styles.saveBtnDisabled,
+            !saving && pressed && styles.pressed,
+          ]}
         >
-          <Text style={styles.saveBtnText}>Save</Text>
+          {saving ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={styles.saveBtnText}>Save</Text>
+          )}
         </Pressable>
       </View>
     </SafeAreaView>
@@ -369,6 +596,19 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.textPrimary,
   },
+  errorBar: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  errorText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
+  },
   footer: {
     paddingHorizontal: SPACING.md,
     paddingTop: 12,
@@ -383,6 +623,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
     alignItems: "center",
     justifyContent: "center",
+  },
+  saveBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
   },
   saveBtnText: {
     fontSize: 15,

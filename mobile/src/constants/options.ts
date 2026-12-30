@@ -117,7 +117,7 @@ export const COUNTRY_OPTIONS = [
   "United Kingdom",
   "Canada",
   "Australia",
-  "UAE",
+  "United Arab Emirates",
   "Germany",
   "Singapore",
   "Other",
@@ -225,6 +225,7 @@ export const ID_TYPE_OPTIONS = [
 
 export const FILTER_DIET_OPTIONS = [
   "Vegetarian",
+  "Eggetarian",
   "Vegan",
   "Non-Vegetarian",
 ] as const;
@@ -232,6 +233,8 @@ export const FILTER_DIET_OPTIONS = [
 export const FILTER_MARITAL_OPTIONS = [
   "Unmarried",
   "Divorced",
+  "Widowed",
+  "Separated",
   "Prefer Not to Say",
 ] as const;
 

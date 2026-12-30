@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { router } from "expo-router";
 import {
   Alert,
@@ -21,10 +21,29 @@ import {
 import { FormInput } from "../../src/components/ui/Input";
 import { ID_TYPE_OPTIONS } from "../../src/constants/options";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
+import { getProtectedMediaSource, mobileRequest } from "../../src/services/api";
+import { profileService } from "../../src/services/profile.service";
+import { uploadService } from "../../src/services/upload.service";
+import { useAuthStore } from "../../src/store/authStore";
 import {
   getProfileCopy,
   useOnboardingStore,
 } from "../../src/store/onboardingStore";
+
+type AllowedMime = "image/jpeg" | "image/png" | "image/webp";
+type BackendKycType = "PAN" | "Aadhaar" | "Passport" | "Driving License";
+
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+
+// Session caches keyed by "<memberId>:<localUri>" to prevent duplicate uploads on retry/revisit
+const uploadedPhotoCache = new Map<string, string>();
+const uploadedKycCache = new Map<string, string>();
+
+type DisplaySlot =
+  | { kind: "local"; uri: string }
+  | { kind: "server"; mediaId: string }
+  | { kind: "empty" };
 
 function validateOptionalIdNumber(idType: string, raw: string): string | null {
   const value = raw.trim().toUpperCase();
@@ -49,7 +68,41 @@ function validateOptionalIdNumber(idType: string, raw: string): string | null {
   return null;
 }
 
+function mapIdTypeToBackend(idType: string): BackendKycType {
+  const normalized = idType.trim();
+  if (normalized === "Aadhaar Card" || normalized === "Aadhaar") {
+    return "Aadhaar";
+  }
+  if (normalized === "Passport") {
+    return "Passport";
+  }
+  if (normalized === "Driving Licence" || normalized === "Driving License") {
+    return "Driving License";
+  }
+  return "PAN";
+}
+
+function resolveMimeType(asset: ImagePicker.ImagePickerAsset): AllowedMime {
+  const raw = (asset.mimeType ?? "").toLowerCase();
+  if (raw === "image/png") return "image/png";
+  if (raw === "image/webp") return "image/webp";
+  if (raw === "image/jpeg" || raw === "image/jpg") return "image/jpeg";
+
+  const name = (asset.fileName ?? asset.uri ?? "").toLowerCase();
+  if (name.endsWith(".png")) return "image/png";
+  if (name.endsWith(".webp")) return "image/webp";
+  return "image/jpeg";
+}
+
+function extensionForMime(mime: AllowedMime): string {
+  return mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
+}
+
 export default function PhotosVerificationScreen() {
+  const token = useAuthStore((state) => state.token);
+  const user = useAuthStore((state) => state.user);
+  const { profile, media, refreshProfile } = useProfile();
+
   const managedBy = useOnboardingStore((state) => state.managedBy);
   const relation = useOnboardingStore((state) => state.relation);
   const photos = useOnboardingStore((state) => state.photos);
@@ -61,21 +114,66 @@ export default function PhotosVerificationScreen() {
   const setIdType = useOnboardingStore((state) => state.setIdType);
   const setIdNumber = useOnboardingStore((state) => state.setIdNumber);
   const setIdDocument = useOnboardingStore((state) => state.setIdDocument);
+  const setVerificationStatus = useOnboardingStore(
+    (state) => state.setVerificationStatus,
+  );
+
+  const mimeByUriRef = useRef(new Map<string, AllowedMime>());
+  const fileNameByUriRef = useRef(new Map<string, string>());
 
   const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [idError, setIdError] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
+  const busy = uploading || removing;
   const copy = getProfileCopy(managedBy, relation);
   const activeIdLabel = idType || "PAN Card";
 
+  const serverPhotos = media.filter((m) => m.kind === "photo");
+  const serverKyc = media.filter((m) => m.kind === "kyc_pan");
+  const serverPhotoIdSet = new Set(serverPhotos.map((m) => String(m.id)));
+  const serverKycIdSet = new Set(serverKyc.map((m) => String(m.id)));
+
+  const mappedServerIds = new Set<string>();
+  if (user?.id) {
+    const prefix = `${user.id}:`;
+    for (const [cacheKey, mediaId] of uploadedPhotoCache.entries()) {
+      if (cacheKey.startsWith(prefix) && serverPhotoIdSet.has(mediaId)) {
+        mappedServerIds.add(mediaId);
+      }
+    }
+  }
+
+  const unmappedServerPhotos = serverPhotos.filter(
+    (m) => !mappedServerIds.has(String(m.id)),
+  );
+
+  let serverCursor = 0;
+  const displaySlots: DisplaySlot[] = photos.map((localUri) => {
+    if (localUri) return { kind: "local", uri: localUri };
+    const serverItem = unmappedServerPhotos[serverCursor];
+    if (serverItem) {
+      serverCursor += 1;
+      return { kind: "server", mediaId: String(serverItem.id) };
+    }
+    return { kind: "empty" };
+  });
+
+  const serverVerificationStatus =
+    typeof profile?.verification_status === "string"
+      ? profile.verification_status
+      : null;
+
   const pickImage = async (
-    onPicked: (asset: ImagePicker.ImagePickerAsset) => void
+    onPicked: (asset: ImagePicker.ImagePickerAsset) => void,
   ) => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       Alert.alert(
         "Permission needed",
-        "Please allow photo library access to upload images."
+        "Please allow photo library access to upload images.",
       );
       return;
     }
@@ -87,45 +185,213 @@ export default function PhotosVerificationScreen() {
     });
 
     if (!result.canceled && result.assets[0]) {
-      onPicked(result.assets[0]);
+      const asset = result.assets[0];
+      if (asset.fileSize && asset.fileSize > MAX_UPLOAD_BYTES) {
+        Alert.alert(
+          "File too large",
+          "Please select an image smaller than 5 MB.",
+        );
+        return;
+      }
+      onPicked(asset);
     }
   };
 
   const handlePickPhoto = (index: number) => {
-    pickImage((asset) => {
+    if (busy) return;
+    void pickImage((asset) => {
+      const mime = resolveMimeType(asset);
+      mimeByUriRef.current.set(asset.uri, mime);
+      fileNameByUriRef.current.set(
+        asset.uri,
+        asset.fileName ?? `photo-${Date.now()}.${extensionForMime(mime)}`,
+      );
+      setUploadError(null);
       setPhotoAt(index, asset.uri);
     });
   };
 
+  const handleRemovePhoto = async (index: number, slot: DisplaySlot) => {
+    if (busy) return;
+    setUploadError(null);
+
+    if (slot.kind === "local") {
+      const cacheKey = user?.id ? `${user.id}:${slot.uri}` : null;
+      const uploadedId = cacheKey
+        ? uploadedPhotoCache.get(cacheKey)
+        : undefined;
+
+      if (uploadedId && serverPhotoIdSet.has(uploadedId)) {
+        setRemoving(true);
+        try {
+          await mobileRequest(`/media/${encodeURIComponent(uploadedId)}`, {
+            method: "DELETE",
+          });
+          if (cacheKey) uploadedPhotoCache.delete(cacheKey);
+          await refreshProfile().catch(() => {});
+        } catch (err) {
+          Alert.alert(
+            "Could not remove photo",
+            err instanceof Error ? err.message : "Please try again.",
+          );
+          setRemoving(false);
+          return;
+        }
+        setRemoving(false);
+      } else if (cacheKey) {
+        uploadedPhotoCache.delete(cacheKey);
+      }
+
+      mimeByUriRef.current.delete(slot.uri);
+      fileNameByUriRef.current.delete(slot.uri);
+      setPhotoAt(index, null);
+      return;
+    }
+
+    if (slot.kind === "server") {
+      setRemoving(true);
+      try {
+        await mobileRequest(`/media/${encodeURIComponent(slot.mediaId)}`, {
+          method: "DELETE",
+        });
+        await refreshProfile().catch(() => {});
+      } catch (err) {
+        Alert.alert(
+          "Could not remove photo",
+          err instanceof Error ? err.message : "Please try again.",
+        );
+      } finally {
+        setRemoving(false);
+      }
+    }
+  };
+
   const handlePickIdDocument = () => {
-    pickImage((asset) => {
+    if (busy) return;
+    void pickImage((asset) => {
+      const mime = resolveMimeType(asset);
       const sizeMb = asset.fileSize
         ? `${(asset.fileSize / (1024 * 1024)).toFixed(1)} MB`
         : "Ready";
+      const fileName =
+        asset.fileName ??
+        `${activeIdLabel.toLowerCase().replace(/\s+/g, "-")}.${extensionForMime(mime)}`;
+
+      mimeByUriRef.current.set(asset.uri, mime);
+      fileNameByUriRef.current.set(asset.uri, fileName);
+      setUploadError(null);
       setIdDocument({
         uri: asset.uri,
-        name:
-          asset.fileName ??
-          `${activeIdLabel.toLowerCase().replace(/\s+/g, "-")}.jpg`,
-        sizeLabel: `${sizeMb} • Uploaded`,
+        name: fileName,
+        sizeLabel: `${sizeMb} • Selected`,
       });
     });
   };
 
-  const handleFinish = () => {
+  const handleFinish = async () => {
+    if (busy) return;
+
     const formatErr = validateOptionalIdNumber(idType, idNumber);
     if (formatErr) {
       setIdError(formatErr);
       return;
     }
-    // TODO: upload photos + ID document, save profile via API, then route to /(tabs)/home
-    router.replace("/(onboarding)/complete");
+
+    if (!user?.id) {
+      setUploadError("Session expired. Please log in again.");
+      return;
+    }
+
+    setIdError(null);
+    setUploadError(null);
+    setUploading(true);
+
+    try {
+      let currentServerPhotoCount = serverPhotos.length;
+      let didUploadAny = false;
+
+      // 1. Upload any new profile photos (backend enforces max 3)
+      for (const localUri of photos) {
+        if (!localUri) continue;
+        const cacheKey = `${user.id}:${localUri}`;
+        const existingId = uploadedPhotoCache.get(cacheKey);
+        if (existingId && serverPhotoIdSet.has(existingId)) continue;
+
+        if (currentServerPhotoCount >= 3) {
+          throw new Error(
+            "Maximum 3 profile photos allowed. Remove an existing photo first.",
+          );
+        }
+
+        const res = await uploadService.uploadImage({
+          uri: localUri,
+          memberId: user.id,
+          kind: "photo",
+          mimeType: mimeByUriRef.current.get(localUri) ?? "image/jpeg",
+          fileName: fileNameByUriRef.current.get(localUri),
+        });
+
+        uploadedPhotoCache.set(cacheKey, res.id);
+        serverPhotoIdSet.add(res.id);
+        currentServerPhotoCount += 1;
+        didUploadAny = true;
+      }
+
+      // 2. Upload ID document first, then submit KYC verification
+      if (idDocument) {
+        const kycKey = `${user.id}:${idDocument.uri}`;
+        const existingKycId = uploadedKycCache.get(kycKey);
+        const alreadyUploaded = Boolean(
+          existingKycId && serverKycIdSet.has(existingKycId),
+        );
+
+        if (!alreadyUploaded) {
+          const uploadedKyc = await uploadService.uploadImage({
+            uri: idDocument.uri,
+            memberId: user.id,
+            kind: "kyc_pan",
+            mimeType: mimeByUriRef.current.get(idDocument.uri) ?? "image/jpeg",
+            fileName:
+              fileNameByUriRef.current.get(idDocument.uri) ?? idDocument.name,
+          });
+
+          uploadedKycCache.set(kycKey, uploadedKyc.id);
+          serverKycIdSet.add(uploadedKyc.id);
+
+          await profileService.submitKyc(mapIdTypeToBackend(activeIdLabel));
+          setVerificationStatus("pending");
+          didUploadAny = true;
+        }
+      }
+
+      if (didUploadAny) {
+        await refreshProfile().catch(() => {});
+      }
+
+      router.replace("/(onboarding)/complete");
+    } catch (err) {
+      setUploadError(
+        err instanceof Error
+          ? err.message
+          : "Upload failed. Please check your connection and try again.",
+      );
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handleSkip = () => {
+    if (busy) return;
     setIdError(null);
+    setUploadError(null);
     router.replace("/(onboarding)/complete");
   };
+
+  const statusBanner = uploading
+    ? "Uploading..."
+    : removing
+      ? "Removing photo..."
+      : uploadError;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
@@ -143,22 +409,49 @@ export default function PhotosVerificationScreen() {
 
         <Text style={styles.fieldLabel}>Profile Photos</Text>
         <View style={styles.photoGrid}>
-          {photos.map((uri, index) => {
+          {displaySlots.map((slot, index) => {
             const isMain = index === 0;
+            const isEmpty = slot.kind === "empty";
+
             return (
               <Pressable
                 key={index}
-                onPress={() => handlePickPhoto(index)}
+                onPress={
+                  slot.kind === "server"
+                    ? undefined
+                    : () => handlePickPhoto(index)
+                }
                 style={[
                   styles.photoSlot,
-                  isMain && !uri && styles.mainPhotoSlot,
+                  isMain && isEmpty && styles.mainPhotoSlot,
                 ]}
               >
-                {uri ? (
+                {slot.kind === "local" ? (
                   <>
-                    <Image source={{ uri }} style={styles.photoImage} />
+                    <Image
+                      source={{ uri: slot.uri }}
+                      style={styles.photoImage}
+                    />
                     <Pressable
-                      onPress={() => setPhotoAt(index, null)}
+                      onPress={() => {
+                        void handleRemovePhoto(index, slot);
+                      }}
+                      hitSlop={8}
+                      style={styles.removePhotoBtn}
+                    >
+                      <Ionicons name="close" size={14} color="#FFFFFF" />
+                    </Pressable>
+                  </>
+                ) : slot.kind === "server" ? (
+                  <>
+                    <Image
+                      source={getProtectedMediaSource(slot.mediaId, token)}
+                      style={styles.photoImage}
+                    />
+                    <Pressable
+                      onPress={() => {
+                        void handleRemovePhoto(index, slot);
+                      }}
                       hitSlop={8}
                       style={styles.removePhotoBtn}
                     >
@@ -187,6 +480,27 @@ export default function PhotosVerificationScreen() {
           Select ID. Your ID is never shown publicly.
         </Text>
 
+        {!idDocument &&
+        (serverVerificationStatus === "Pending" ||
+          serverVerificationStatus === "Verified") ? (
+          <View style={styles.existingStatusBox}>
+            <Ionicons
+              name={
+                serverVerificationStatus === "Verified"
+                  ? "checkmark-circle-outline"
+                  : "time-outline"
+              }
+              size={18}
+              color={COLORS.accent}
+            />
+            <Text style={styles.existingStatusText}>
+              {serverVerificationStatus === "Verified"
+                ? "Your ID is verified."
+                : "Your ID document is submitted and pending review."}
+            </Text>
+          </View>
+        ) : null}
+
         <DropdownPicker
           label="ID Type"
           placeholder="Select ID"
@@ -195,6 +509,7 @@ export default function PhotosVerificationScreen() {
           onSelect={(val) => {
             setIdType(val);
             setIdError(null);
+            setUploadError(null);
           }}
         />
 
@@ -210,7 +525,7 @@ export default function PhotosVerificationScreen() {
             setIdNumber(
               activeIdLabel === "Aadhaar Card"
                 ? text.replace(/\D/g, "").slice(0, 12)
-                : text.toUpperCase()
+                : text.toUpperCase(),
             );
             setIdError(null);
           }}
@@ -219,10 +534,11 @@ export default function PhotosVerificationScreen() {
         <View style={styles.uploadBox}>
           <Text style={styles.uploadTitle}>Choose a {activeIdLabel}</Text>
           <Text style={styles.uploadSubtitle}>
-            JPEG, PNG and PDF formats up to 5MB
+            JPEG, PNG and WebP formats up to 5MB
           </Text>
           <Pressable
             onPress={handlePickIdDocument}
+            disabled={busy}
             style={({ pressed }) => [
               styles.uploadBtn,
               pressed && styles.pressed,
@@ -255,7 +571,14 @@ export default function PhotosVerificationScreen() {
                 color={COLORS.textPrimary}
               />
             </Pressable>
-            <Pressable onPress={() => setIdDocument(null)} hitSlop={8}>
+            <Pressable
+              onPress={() => {
+                if (busy) return;
+                setIdDocument(null);
+                setUploadError(null);
+              }}
+              hitSlop={8}
+            >
               <Ionicons
                 name="trash-outline"
                 size={20}
@@ -266,8 +589,23 @@ export default function PhotosVerificationScreen() {
         ) : null}
       </ScrollView>
 
+      {statusBanner ? (
+        <View style={styles.summaryBar}>
+          <Text
+            style={[
+              styles.summaryText,
+              (uploading || removing) && styles.savingText,
+            ]}
+          >
+            {statusBanner}
+          </Text>
+        </View>
+      ) : null}
+
       <StepFooter
-        onPrimaryPress={handleFinish}
+        onPrimaryPress={() => {
+          void handleFinish();
+        }}
         secondaryLabel="I will fill this later"
         secondaryVariant="button"
         onSecondaryPress={handleSkip}
@@ -375,6 +713,22 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  existingStatusBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.noticeBg,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  existingStatusText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.textPrimary,
+    fontWeight: "500",
+  },
   uploadBox: {
     borderWidth: 1,
     borderStyle: "dashed",
@@ -431,6 +785,22 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: COLORS.textSecondary,
     marginTop: 2,
+  },
+  summaryBar: {
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  summaryText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
+  },
+  savingText: {
+    color: COLORS.textPrimary,
   },
   previewBackdrop: {
     flex: 1,

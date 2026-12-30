@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -22,7 +23,13 @@ import {
   SUB_CASTE_OPTIONS,
 } from "../src/constants/options";
 import { COLORS, RADIUS, SPACING } from "../src/constants/theme";
-import { formatHeightDots, useMatchStore } from "../src/store/matchStore";
+import { useProfile } from "../src/context/ProfileContext";
+import { profileService } from "../src/services/profile.service";
+import {
+  formatHeightDots,
+  type PartnerPreferences,
+  useMatchStore,
+} from "../src/store/matchStore";
 
 interface ChipGroupProps {
   label: string;
@@ -55,54 +62,176 @@ function ChipGroup({ label, options, value, onSelect }: ChipGroupProps) {
   );
 }
 
+function readRange(
+  raw: unknown,
+  fallback: [number, number]
+): [number, number] {
+  if (
+    Array.isArray(raw) &&
+    raw.length === 2 &&
+    typeof raw[0] === "number" &&
+    typeof raw[1] === "number" &&
+    Number.isFinite(raw[0]) &&
+    Number.isFinite(raw[1])
+  ) {
+    return [raw[0], raw[1]];
+  }
+  return fallback;
+}
+
+function extractServerPrefs(
+  profile: Record<string, unknown> | null,
+  fallback: PartnerPreferences
+): PartnerPreferences | null {
+  const raw = profile?.preferences;
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (Object.keys(obj).length === 0) return null;
+
+  return {
+    ageRange: readRange(obj.ageRange, fallback.ageRange),
+    heightRange: readRange(obj.heightRange, fallback.heightRange),
+    diet: typeof obj.diet === "string" ? obj.diet : fallback.diet,
+    maritalStatus:
+      typeof obj.maritalStatus === "string"
+        ? obj.maritalStatus
+        : fallback.maritalStatus,
+    subCaste:
+      typeof obj.subCaste === "string" ? obj.subCaste : fallback.subCaste,
+    manglik: typeof obj.manglik === "string" ? obj.manglik : fallback.manglik,
+    preferredCity:
+      typeof obj.preferredCity === "string"
+        ? obj.preferredCity
+        : fallback.preferredCity,
+    preferredCountry:
+      typeof obj.preferredCountry === "string"
+        ? obj.preferredCountry
+        : fallback.preferredCountry,
+    education:
+      typeof obj.education === "string" ? obj.education : fallback.education,
+    earning: typeof obj.earning === "string" ? obj.earning : fallback.earning,
+  };
+}
+
 export default function PartnerPreferencesScreen() {
   const params = useLocalSearchParams<{ mode?: string }>();
+  const { profile, refreshProfile } = useProfile();
+
   const savedPrefs = useMatchStore((state) => state.preferences);
   const preferencesSet = useMatchStore((state) => state.preferencesSet);
-  const savePreferences = useMatchStore((state) => state.savePreferences);
 
-  const isEditMode = params.mode === "edit" || preferencesSet;
+  const serverPrefs = extractServerPrefs(profile, savedPrefs);
+  const initialPrefs = preferencesSet
+    ? savedPrefs
+    : (serverPrefs ?? savedPrefs);
+  const isEditMode =
+    params.mode === "edit" || preferencesSet || Boolean(serverPrefs);
 
   const [scrollEnabled, setScrollEnabled] = useState(true);
+  const [hydratedServer, setHydratedServer] = useState(
+    Boolean(preferencesSet || serverPrefs)
+  );
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const [ageRange, setAgeRange] = useState<[number, number]>(
-    savedPrefs.ageRange
+    initialPrefs.ageRange
   );
   const [heightRange, setHeightRange] = useState<[number, number]>(
-    savedPrefs.heightRange
+    initialPrefs.heightRange
   );
-  const [diet, setDiet] = useState(savedPrefs.diet);
-  const [maritalStatus, setMaritalStatus] = useState(savedPrefs.maritalStatus);
-  const [subCaste, setSubCaste] = useState(savedPrefs.subCaste);
-  const [manglik, setManglik] = useState(savedPrefs.manglik);
-  const [preferredCity, setPreferredCity] = useState(savedPrefs.preferredCity);
+  const [diet, setDiet] = useState(initialPrefs.diet);
+  const [maritalStatus, setMaritalStatus] = useState(
+    initialPrefs.maritalStatus
+  );
+  const [subCaste, setSubCaste] = useState(initialPrefs.subCaste);
+  const [manglik, setManglik] = useState(initialPrefs.manglik);
+  const [preferredCity, setPreferredCity] = useState(
+    initialPrefs.preferredCity
+  );
   const [preferredCountry, setPreferredCountry] = useState(
-    savedPrefs.preferredCountry
+    initialPrefs.preferredCountry
   );
-  const [education, setEducation] = useState(savedPrefs.education);
-  const [earning, setEarning] = useState(savedPrefs.earning);
+  const [education, setEducation] = useState(initialPrefs.education);
+  const [earning, setEarning] = useState(initialPrefs.earning);
 
-  const handleSave = () => {
-    savePreferences({
+  useEffect(() => {
+    if (dirty || hydratedServer || !serverPrefs) return;
+    setAgeRange(serverPrefs.ageRange);
+    setHeightRange(serverPrefs.heightRange);
+    setDiet(serverPrefs.diet);
+    setMaritalStatus(serverPrefs.maritalStatus);
+    setSubCaste(serverPrefs.subCaste);
+    setManglik(serverPrefs.manglik);
+    setPreferredCity(serverPrefs.preferredCity);
+    setPreferredCountry(serverPrefs.preferredCountry);
+    setEducation(serverPrefs.education);
+    setEarning(serverPrefs.earning);
+    setHydratedServer(true);
+    useMatchStore.setState({
+      preferences: serverPrefs,
+      preferencesSet: true,
+    });
+  }, [dirty, hydratedServer, serverPrefs]);
+
+  const markDirty = () => {
+    if (!dirty) setDirty(true);
+    if (saveError) setSaveError(null);
+  };
+
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(tabs)/profile");
+    }
+  };
+
+  const handleSave = async () => {
+    if (saving) return;
+
+    const nextPrefs: PartnerPreferences = {
       ageRange,
       heightRange,
       diet,
       maritalStatus,
       subCaste,
       manglik,
-      preferredCity,
-      preferredCountry,
-      education,
+      preferredCity: preferredCity.trim(),
+      preferredCountry: preferredCountry.trim(),
+      education: education.trim(),
       earning,
-    });
-    router.back();
+    };
+
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await profileService.updatePreferences(
+        nextPrefs as unknown as Record<string, unknown>
+      );
+      useMatchStore.setState({
+        preferences: nextPrefs,
+        preferencesSet: true,
+      });
+      await refreshProfile().catch(() => {});
+      handleBack();
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Could not save partner preferences."
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={handleBack}
           hitSlop={12}
           style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
         >
@@ -129,7 +258,10 @@ export default function PartnerPreferencesScreen() {
             max={50}
             low={ageRange[0]}
             high={ageRange[1]}
-            onChange={(low, high) => setAgeRange([low, high])}
+            onChange={(low, high) => {
+              markDirty();
+              setAgeRange([low, high]);
+            }}
             onSlidingChange={(sliding) => setScrollEnabled(!sliding)}
           />
 
@@ -139,7 +271,10 @@ export default function PartnerPreferencesScreen() {
             max={84}
             low={heightRange[0]}
             high={heightRange[1]}
-            onChange={(low, high) => setHeightRange([low, high])}
+            onChange={(low, high) => {
+              markDirty();
+              setHeightRange([low, high]);
+            }}
             formatValue={formatHeightDots}
             onSlidingChange={(sliding) => setScrollEnabled(!sliding)}
           />
@@ -148,14 +283,20 @@ export default function PartnerPreferencesScreen() {
             label="Diet"
             options={FILTER_DIET_OPTIONS}
             value={diet}
-            onSelect={setDiet}
+            onSelect={(val) => {
+              markDirty();
+              setDiet(val);
+            }}
           />
 
           <ChipGroup
             label="Marital Status"
             options={FILTER_MARITAL_OPTIONS}
             value={maritalStatus}
-            onSelect={setMaritalStatus}
+            onSelect={(val) => {
+              markDirty();
+              setMaritalStatus(val);
+            }}
           />
 
           <DropdownPicker
@@ -163,35 +304,50 @@ export default function PartnerPreferencesScreen() {
             placeholder="Select Sub Caste"
             value={subCaste}
             options={SUB_CASTE_OPTIONS}
-            onSelect={setSubCaste}
+            onSelect={(val) => {
+              markDirty();
+              setSubCaste(val);
+            }}
           />
 
           <ChipGroup
             label="Manglik"
             options={MANGLIK_OPTIONS}
             value={manglik}
-            onSelect={setManglik}
+            onSelect={(val) => {
+              markDirty();
+              setManglik(val);
+            }}
           />
 
           <FormInput
             label="Preferred City"
             placeholder="Enter City"
             value={preferredCity}
-            onChangeText={setPreferredCity}
+            onChangeText={(val) => {
+              markDirty();
+              setPreferredCity(val);
+            }}
           />
 
           <FormInput
             label="Preferred Country"
             placeholder="Enter Country"
             value={preferredCountry}
-            onChangeText={setPreferredCountry}
+            onChangeText={(val) => {
+              markDirty();
+              setPreferredCountry(val);
+            }}
           />
 
           <FormInput
             label="Education"
             placeholder="Enter Education"
             value={education}
-            onChangeText={setEducation}
+            onChangeText={(val) => {
+              markDirty();
+              setEducation(val);
+            }}
           />
 
           <DropdownPicker
@@ -199,23 +355,42 @@ export default function PartnerPreferencesScreen() {
             placeholder="Select Earning"
             value={earning}
             options={FILTER_EARNING_OPTIONS}
-            onSelect={setEarning}
+            onSelect={(val) => {
+              markDirty();
+              setEarning(val);
+            }}
           />
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {saveError ? (
+        <View style={styles.errorBar}>
+          <Text style={styles.errorText} accessibilityRole="alert">
+            {saveError}
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.footer}>
         <Pressable
-          onPress={handleSave}
+          onPress={() => {
+            void handleSave();
+          }}
+          disabled={saving}
           accessibilityRole="button"
           style={({ pressed }) => [
             styles.primaryBtn,
-            pressed && styles.pressed,
+            saving && styles.primaryBtnDisabled,
+            !saving && pressed && styles.pressed,
           ]}
         >
-          <Text style={styles.primaryBtnText}>
-            {isEditMode ? "Save" : "Save Preference"}
-          </Text>
+          {saving ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={styles.primaryBtnText}>
+              {isEditMode ? "Save" : "Save Preference"}
+            </Text>
+          )}
         </Pressable>
       </View>
     </SafeAreaView>
@@ -289,6 +464,19 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontWeight: "600",
   },
+  errorBar: {
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 8,
+    backgroundColor: COLORS.noticeBg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.noticeBorder,
+  },
+  errorText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.error,
+    textAlign: "center",
+  },
   footer: {
     paddingHorizontal: SPACING.md,
     paddingTop: 12,
@@ -303,6 +491,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
     alignItems: "center",
     justifyContent: "center",
+  },
+  primaryBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
   },
   primaryBtnText: {
     fontSize: 15,

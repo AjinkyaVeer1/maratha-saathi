@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Linking,
@@ -17,18 +18,42 @@ import { FormInput } from "../../src/components/ui/Input";
 import { ReportIssueModal } from "../../src/components/ui/ReportIssueModal";
 import { SUPPORT_ISSUE_OPTIONS } from "../../src/constants/options";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
-import { useMatchStore } from "../../src/store/matchStore";
+import { matchService } from "../../src/services/match.service";
+import {
+  type SupportTicket,
+  useMatchStore,
+} from "../../src/store/matchStore";
 
 const SUPPORT_PHONE = "9652314587";
 const SUPPORT_EMAIL = "info@marathasaathi.com";
 
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function formatTodayDayMonth(): string {
+  const date = new Date();
+  return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]}`;
+}
+
 export default function HelpSupportScreen() {
   const supportTickets = useMatchStore((state) => state.supportTickets);
-  const addSupportTicket = useMatchStore((state) => state.addSupportTicket);
 
   const [issueType, setIssueType] = useState("");
   const [issuePickerOpen, setIssuePickerOpen] = useState(false);
   const [description, setDescription] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const handleCall = () => {
     Linking.openURL(`tel:${SUPPORT_PHONE}`).catch(() => {
@@ -42,26 +67,57 @@ export default function HelpSupportScreen() {
     });
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (submitting) return;
     if (!issueType) {
       Alert.alert("Select Issue", "Please choose an issue type first.");
       return;
     }
-    if (!description.trim()) {
+    const trimmed = description.trim();
+    if (trimmed.length < 5) {
       Alert.alert(
         "Add Details",
-        "Please describe what happened so our team can review it."
+        "Please describe what happened (at least 5 characters) so our team can review it."
       );
       return;
     }
 
-    const created = addSupportTicket(issueType, description);
-    setIssueType("");
-    setDescription("");
-    Alert.alert(
-      "Issue Submitted",
-      `Your ticket #${created.ticketNumber} has been logged under Report History.`
-    );
+    setSubmitting(true);
+    try {
+      const res = await matchService.reportIssue({
+        issue: issueType,
+        description: trimmed,
+      });
+
+      const created: SupportTicket = {
+        id: res.id,
+        ticketNumber: res.ticket,
+        issueType,
+        description: trimmed,
+        dateLabel: formatTodayDayMonth(),
+        status: "In Process",
+      };
+
+      useMatchStore.setState((state) => ({
+        supportTickets: [created, ...state.supportTickets],
+      }));
+
+      setIssueType("");
+      setDescription("");
+      Alert.alert(
+        "Issue Submitted",
+        `Your ticket #${res.ticket} has been logged under Report History.`
+      );
+    } catch (err) {
+      Alert.alert(
+        "Submission Failed",
+        err instanceof Error
+          ? err.message
+          : "Could not submit your issue. Please try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -169,14 +225,22 @@ export default function HelpSupportScreen() {
             />
 
             <Pressable
-              onPress={handleSubmit}
+              onPress={() => {
+                void handleSubmit();
+              }}
+              disabled={submitting}
               accessibilityRole="button"
               style={({ pressed }) => [
                 styles.submitBtn,
-                pressed && styles.pressed,
+                submitting && styles.submitBtnDisabled,
+                !submitting && pressed && styles.pressed,
               ]}
             >
-              <Text style={styles.submitBtnText}>Submit Issue</Text>
+              {submitting ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.submitBtnText}>Submit Issue</Text>
+              )}
             </Pressable>
           </View>
 
@@ -184,41 +248,51 @@ export default function HelpSupportScreen() {
           <View style={styles.sectionCard}>
             <Text style={styles.sectionTitle}>Report History</Text>
 
-            <View style={styles.ticketsList}>
-              {supportTickets.map((ticket) => {
-                const isSolved = ticket.status === "Solved";
-                return (
-                  <View key={ticket.id} style={styles.ticketCard}>
-                    <View style={styles.ticketHeader}>
-                      <Text numberOfLines={1} style={styles.ticketTitle}>
-                        {ticket.issueType}
+            {supportTickets.length === 0 ? (
+              <Text style={styles.emptyTicketsText}>
+                Issues you submit in this session will appear here.
+              </Text>
+            ) : (
+              <View style={styles.ticketsList}>
+                {supportTickets.map((ticket) => {
+                  const isSolved = ticket.status === "Solved";
+                  return (
+                    <View key={ticket.id} style={styles.ticketCard}>
+                      <View style={styles.ticketHeader}>
+                        <Text numberOfLines={1} style={styles.ticketTitle}>
+                          {ticket.issueType}
+                        </Text>
+                        <Text style={styles.ticketDate}>
+                          {ticket.dateLabel}
+                        </Text>
+                      </View>
+
+                      <View style={styles.ticketDivider} />
+
+                      <Text style={styles.ticketDesc}>
+                        {ticket.description}
                       </Text>
-                      <Text style={styles.ticketDate}>{ticket.dateLabel}</Text>
+
+                      <View style={styles.ticketFooter}>
+                        <Text
+                          style={[
+                            styles.ticketStatus,
+                            isSolved
+                              ? styles.ticketStatusSolved
+                              : styles.ticketStatusProcess,
+                          ]}
+                        >
+                          Status - {ticket.status}
+                        </Text>
+                        <Text style={styles.ticketNumber}>
+                          Ticket - {ticket.ticketNumber}
+                        </Text>
+                      </View>
                     </View>
-
-                    <View style={styles.ticketDivider} />
-
-                    <Text style={styles.ticketDesc}>{ticket.description}</Text>
-
-                    <View style={styles.ticketFooter}>
-                      <Text
-                        style={[
-                          styles.ticketStatus,
-                          isSolved
-                            ? styles.ticketStatusSolved
-                            : styles.ticketStatusProcess,
-                        ]}
-                      >
-                        Status - {ticket.status}
-                      </Text>
-                      <Text style={styles.ticketNumber}>
-                        Ticket - {ticket.ticketNumber}
-                      </Text>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
+                  );
+                })}
+              </View>
+            )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -351,10 +425,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  submitBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
+  },
   submitBtnText: {
     fontSize: 14,
     fontWeight: "600",
     color: "#FFFFFF",
+  },
+  emptyTicketsText: {
+    fontSize: 12.5,
+    color: COLORS.textSecondary,
   },
   ticketsList: {
     gap: 10,

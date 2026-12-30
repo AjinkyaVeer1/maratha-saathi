@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -14,63 +15,176 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { COLORS, RADIUS, SPACING } from "../src/constants/theme";
-import { PLAN_OPTIONS, useMatchStore } from "../src/store/matchStore";
+import { useProfile } from "../src/context/ProfileContext";
+import { useAuth } from "../src/hooks/useAuth";
+import { paymentService } from "../src/services/payment.service";
+import { type MembershipPlanId, useMatchStore } from "../src/store/matchStore";
 
-const VALID_PREVIEW_COUPONS = new Set(["MARATHA01", "MARATTHA01", "MARATHA10"]);
+interface AppliedCouponState {
+  code: string;
+  message: string;
+  planPricePaise: number;
+  discountPaise: number;
+  finalPaise: number;
+}
+
+interface LivePlanDetails {
+  code: "Silver" | "Gold";
+  name: string;
+  pricePaise: number;
+  durationDays: number;
+}
+
+function formatInr(paise: number): string {
+  return `₹${(paise / 100).toFixed(2)}`;
+}
+
+function formatValidity(days: number): string {
+  if (days === 180) return "Valid for 6 months";
+  if (days === 365) return "Valid for 12 months";
+  return `Valid for ${days} days`;
+}
 
 export default function CheckoutScreen() {
   const params = useLocalSearchParams<{ planId?: string }>();
+  const { refreshUser } = useAuth();
+  const { refreshProfile } = useProfile();
   const selectPlan = useMatchStore((state) => state.selectPlan);
 
-  const selectedPlan =
-    PLAN_OPTIONS.find((item) => item.id === params.planId && item.id !== "free") ??
-    PLAN_OPTIONS[1]; // Defaults to Silver
+  const selectedPlanId: Exclude<MembershipPlanId, "free"> =
+    params.planId === "gold" ? "gold" : "silver";
+  const backendPlanCode: "Silver" | "Gold" =
+    selectedPlanId === "gold" ? "Gold" : "Silver";
+
+  const [plan, setPlan] = useState<LivePlanDetails | null>(null);
+  const [loadingPlan, setLoadingPlan] = useState(true);
+  const [planError, setPlanError] = useState<string | null>(null);
 
   const [couponInput, setCouponInput] = useState("");
-  const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  const [appliedCoupon, setAppliedCoupon] =
+    useState<AppliedCouponState | null>(null);
   const [couponError, setCouponError] = useState("");
+  const [validatingCoupon, setValidatingCoupon] = useState(false);
 
-  const subtotal = selectedPlan.price;
-  const discount = appliedCoupon ? Number((subtotal * 0.1).toFixed(2)) : 0;
-  const taxableAmount = subtotal - discount;
-  const gst = Number((taxableAmount * 0.18).toFixed(2));
-  const total = Number((taxableAmount + gst).toFixed(2));
+  const [paying, setPaying] = useState(false);
+  const [payError, setPayError] = useState("");
 
-  const handleApplyCoupon = () => {
+  const loadPlan = useCallback(async () => {
+    setLoadingPlan(true);
+    setPlanError(null);
+    try {
+      const res = await paymentService.getPlans();
+      const match = res.plans.find((p) => p.code === backendPlanCode);
+      if (!match) {
+        setPlanError(`${backendPlanCode} plan is currently unavailable.`);
+        setPlan(null);
+        return;
+      }
+      setPlan({
+        code: backendPlanCode,
+        name: match.code,
+        pricePaise: match.pricePaise,
+        durationDays: match.durationDays,
+      });
+    } catch (err) {
+      setPlanError(
+        err instanceof Error ? err.message : "Could not load plan pricing."
+      );
+      setPlan(null);
+    } finally {
+      setLoadingPlan(false);
+    }
+  }, [backendPlanCode]);
+
+  useEffect(() => {
+    void loadPlan();
+  }, [loadPlan]);
+
+  const planPricePaise = appliedCoupon?.planPricePaise ?? plan?.pricePaise ?? 0;
+  const discountPaise = appliedCoupon?.discountPaise ?? 0;
+  const finalPaise = appliedCoupon?.finalPaise ?? planPricePaise;
+  // Matches backend payments.ts GST-inclusive calculation
+  const includedGstPaise = Math.round(finalPaise - finalPaise / 1.18);
+
+  const handleApplyCoupon = async () => {
     const normalized = couponInput.trim().toUpperCase();
     if (!normalized) {
       setCouponError("Enter a coupon code.");
       return;
     }
+    if (!plan || validatingCoupon || paying) return;
 
-    if (VALID_PREVIEW_COUPONS.has(normalized)) {
-      setAppliedCoupon(normalized);
-      setCouponError("");
-      return;
+    setValidatingCoupon(true);
+    setCouponError("");
+    setPayError("");
+    try {
+      const res = await paymentService.validateCoupon(
+        normalized,
+        backendPlanCode
+      );
+      setAppliedCoupon(res);
+    } catch (err) {
+      setAppliedCoupon(null);
+      setCouponError(
+        err instanceof Error ? err.message : "Could not validate coupon."
+      );
+    } finally {
+      setValidatingCoupon(false);
     }
-
-    setCouponError("Invalid code. Try MARATHA01 for 10% off preview.");
   };
 
   const handleRemoveCoupon = () => {
     setAppliedCoupon(null);
     setCouponInput("");
     setCouponError("");
+    setPayError("");
   };
 
-  const handlePay = () => {
-    // TODO: integrate Razorpay / payment gateway order verification
-    selectPlan(selectedPlan.id);
-    Alert.alert(
-      `${selectedPlan.name} Activated`,
-      `Payment preview of ₹${total.toFixed(2)} completed. Paid photos and plan benefits are now unlocked.`,
-      [
-        {
-          text: "Go to Profile",
-          onPress: () => router.replace("/(tabs)/profile"),
-        },
-      ]
-    );
+  const handlePay = async () => {
+    if (!plan || paying || validatingCoupon) return;
+
+    setPaying(true);
+    setPayError("");
+    try {
+      const res = await paymentService.checkoutLocal(
+        backendPlanCode,
+        appliedCoupon?.code
+      );
+      selectPlan(selectedPlanId);
+      await Promise.all([
+        refreshUser().catch(() => {}),
+        refreshProfile().catch(() => {}),
+      ]);
+
+      const expiryText = res.expiresAt
+        ? new Date(res.expiresAt).toLocaleDateString("en-IN", {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+          })
+        : "";
+
+      Alert.alert(
+        `${res.plan} Activated`,
+        `Local checkout completed for ${formatInr(res.paidPaise)}.${
+          expiryText ? ` Active until ${expiryText}.` : ""
+        }`,
+        [
+          {
+            text: "Go to Profile",
+            onPress: () => router.replace("/(tabs)/profile"),
+          },
+        ]
+      );
+    } catch (err) {
+      setPayError(
+        err instanceof Error
+          ? err.message
+          : "Payment failed. Online checkout is only enabled in development right now."
+      );
+    } finally {
+      setPaying(false);
+    }
   };
 
   return (
@@ -91,135 +205,195 @@ export default function CheckoutScreen() {
         </View>
       </View>
 
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
-          {/* Plan Summary Card */}
-          <View style={styles.card}>
-            <View style={styles.planTopRow}>
-              <View style={styles.iconCircle}>
-                <MaterialCommunityIcons
-                  name="crown-outline"
-                  size={26}
-                  color={COLORS.textPrimary}
-                />
-              </View>
-              <View style={styles.planInfo}>
-                <Text style={styles.planName}>{selectedPlan.name}</Text>
-                <Text style={styles.planPrice}>₹ {selectedPlan.price}</Text>
-                <Text style={styles.planValidity}>
-                  {selectedPlan.validityLabel}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.divider} />
-
-            <View style={styles.breakdownRow}>
-              <Text style={styles.breakdownLabel}>Subtotal</Text>
-              <Text style={styles.breakdownValue}>₹{subtotal.toFixed(2)}</Text>
-            </View>
-
-            {appliedCoupon ? (
-              <View style={styles.breakdownRow}>
-                <Text style={styles.discountLabel}>
-                  Coupon ({appliedCoupon} • 10% off)
-                </Text>
-                <Text style={styles.discountValue}>
-                  -₹{discount.toFixed(2)}
-                </Text>
-              </View>
-            ) : null}
-
-            <View style={styles.breakdownRow}>
-              <Text style={styles.breakdownLabel}>GST (18%)</Text>
-              <Text style={styles.breakdownValue}>₹{gst.toFixed(2)}</Text>
-            </View>
-
-            <View style={styles.divider} />
-
-            <View style={styles.breakdownRow}>
-              <Text style={styles.totalLabel}>Total Payable</Text>
-              <Text style={styles.totalValue}>₹{total.toFixed(2)}</Text>
-            </View>
-          </View>
-
-          {/* Apply Coupon Card */}
-          <View style={styles.card}>
-            <Text style={styles.couponTitle}>Apply Coupon</Text>
-
-            <View style={styles.couponRow}>
-              <TextInput
-                value={couponInput}
-                onChangeText={(text) => {
-                  setCouponInput(text);
-                  if (couponError) setCouponError("");
-                }}
-                editable={!appliedCoupon}
-                autoCapitalize="characters"
-                placeholder="e.g. MARATHA01"
-                placeholderTextColor={COLORS.placeholder}
-                style={[
-                  styles.couponInput,
-                  appliedCoupon && styles.couponInputDisabled,
-                ]}
-              />
-
-              {appliedCoupon ? (
-                <Pressable
-                  onPress={handleRemoveCoupon}
-                  style={({ pressed }) => [
-                    styles.applyBtn,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.applyBtnText}>Remove</Text>
-                </Pressable>
-              ) : (
-                <Pressable
-                  onPress={handleApplyCoupon}
-                  style={({ pressed }) => [
-                    styles.applyBtn,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Text style={styles.applyBtnText}>Apply</Text>
-                </Pressable>
-              )}
-            </View>
-
-            {couponError ? (
-              <Text style={styles.errorText}>{couponError}</Text>
-            ) : appliedCoupon ? (
-              <Text style={styles.successText}>
-                {appliedCoupon} applied — 10% discount included.
-              </Text>
-            ) : (
-              <Text style={styles.couponHint}>
-                Use code for 10% off on your first subscription.
-              </Text>
-            )}
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-
-      <View style={styles.footer}>
-        <Pressable
-          onPress={handlePay}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.payBtn, pressed && styles.pressed]}
-        >
-          <Text style={styles.payBtnText}>
-            Pay ₹{total.toFixed(2)} Securely
+      {loadingPlan ? (
+        <View style={styles.centerState}>
+          <ActivityIndicator size="large" color={COLORS.accent} />
+        </View>
+      ) : planError || !plan ? (
+        <View style={styles.centerState}>
+          <Text style={styles.errorStateText}>
+            {planError || "Plan unavailable."}
           </Text>
-        </Pressable>
-      </View>
+          <Pressable
+            onPress={() => {
+              void loadPlan();
+            }}
+            style={({ pressed }) => [
+              styles.retryBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.retryBtnText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <>
+          <KeyboardAvoidingView
+            style={styles.flex}
+            behavior={Platform.OS === "ios" ? "padding" : undefined}
+          >
+            <ScrollView
+              contentContainerStyle={styles.scrollContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              {/* Plan Summary Card */}
+              <View style={styles.card}>
+                <View style={styles.planTopRow}>
+                  <View style={styles.iconCircle}>
+                    <MaterialCommunityIcons
+                      name="crown-outline"
+                      size={26}
+                      color={COLORS.textPrimary}
+                    />
+                  </View>
+                  <View style={styles.planInfo}>
+                    <Text style={styles.planName}>{plan.name}</Text>
+                    <Text style={styles.planPrice}>
+                      ₹ {Math.round(planPricePaise / 100)}
+                    </Text>
+                    <Text style={styles.planValidity}>
+                      {formatValidity(plan.durationDays)}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.divider} />
+
+                <View style={styles.breakdownRow}>
+                  <Text style={styles.breakdownLabel}>Plan Price</Text>
+                  <Text style={styles.breakdownValue}>
+                    {formatInr(planPricePaise)}
+                  </Text>
+                </View>
+
+                {appliedCoupon ? (
+                  <View style={styles.breakdownRow}>
+                    <Text style={styles.discountLabel}>
+                      Coupon ({appliedCoupon.code})
+                    </Text>
+                    <Text style={styles.discountValue}>
+                      -{formatInr(discountPaise)}
+                    </Text>
+                  </View>
+                ) : null}
+
+                <View style={styles.breakdownRow}>
+                  <Text style={styles.breakdownLabel}>
+                    Includes GST (18%)
+                  </Text>
+                  <Text style={styles.breakdownValue}>
+                    {formatInr(includedGstPaise)}
+                  </Text>
+                </View>
+
+                <View style={styles.divider} />
+
+                <View style={styles.breakdownRow}>
+                  <Text style={styles.totalLabel}>Total Payable</Text>
+                  <Text style={styles.totalValue}>
+                    {formatInr(finalPaise)}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Apply Coupon Card */}
+              <View style={styles.card}>
+                <Text style={styles.couponTitle}>Apply Coupon</Text>
+
+                <View style={styles.couponRow}>
+                  <TextInput
+                    value={couponInput}
+                    onChangeText={(text) => {
+                      setCouponInput(text);
+                      if (couponError) setCouponError("");
+                    }}
+                    editable={!appliedCoupon && !validatingCoupon && !paying}
+                    autoCapitalize="characters"
+                    placeholder="Enter coupon code"
+                    placeholderTextColor={COLORS.placeholder}
+                    style={[
+                      styles.couponInput,
+                      appliedCoupon && styles.couponInputDisabled,
+                    ]}
+                  />
+
+                  {appliedCoupon ? (
+                    <Pressable
+                      onPress={handleRemoveCoupon}
+                      disabled={paying}
+                      style={({ pressed }) => [
+                        styles.applyBtn,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={styles.applyBtnText}>Remove</Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={() => {
+                        void handleApplyCoupon();
+                      }}
+                      disabled={validatingCoupon || paying}
+                      style={({ pressed }) => [
+                        styles.applyBtn,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      {validatingCoupon ? (
+                        <ActivityIndicator size="small" color={COLORS.accent} />
+                      ) : (
+                        <Text style={styles.applyBtnText}>Apply</Text>
+                      )}
+                    </Pressable>
+                  )}
+                </View>
+
+                {couponError ? (
+                  <Text style={styles.errorText}>{couponError}</Text>
+                ) : appliedCoupon ? (
+                  <Text style={styles.successText}>
+                    {appliedCoupon.code} applied — {appliedCoupon.message}
+                  </Text>
+                ) : (
+                  <Text style={styles.couponHint}>
+                    Enter an active coupon code if you have one.
+                  </Text>
+                )}
+              </View>
+
+              {payError ? (
+                <View style={styles.payErrorBox}>
+                  <Text style={styles.errorText}>{payError}</Text>
+                </View>
+              ) : null}
+            </ScrollView>
+          </KeyboardAvoidingView>
+
+          <View style={styles.footer}>
+            <Pressable
+              onPress={() => {
+                void handlePay();
+              }}
+              disabled={paying || validatingCoupon}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.payBtn,
+                (paying || validatingCoupon) && styles.payBtnDisabled,
+                !paying && !validatingCoupon && pressed && styles.pressed,
+              ]}
+            >
+              {paying ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.payBtnText}>
+                  Pay {formatInr(finalPaise)} Securely
+                </Text>
+              )}
+            </Pressable>
+          </View>
+        </>
+      )}
     </SafeAreaView>
   );
 }
@@ -256,6 +430,29 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: COLORS.textPrimary,
     letterSpacing: -0.3,
+  },
+  centerState: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: SPACING.lg,
+    gap: 12,
+  },
+  errorStateText: {
+    fontSize: 13.5,
+    color: COLORS.textSecondary,
+    textAlign: "center",
+  },
+  retryBtn: {
+    backgroundColor: COLORS.accent,
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+    borderRadius: RADIUS.sm,
+  },
+  retryBtnText: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: "#FFFFFF",
   },
   scrollContent: {
     paddingHorizontal: SPACING.md,
@@ -364,8 +561,9 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
   },
   applyBtn: {
+    minWidth: 78,
     height: 44,
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     borderRadius: RADIUS.sm,
     backgroundColor: COLORS.noticeBg,
     alignItems: "center",
@@ -380,12 +578,20 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: COLORS.textSecondary,
   },
+  payErrorBox: {
+    backgroundColor: COLORS.noticeBg,
+    borderWidth: 1,
+    borderColor: COLORS.noticeBorder,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
   errorText: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: COLORS.error,
   },
   successText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: "600",
     color: COLORS.verifiedText,
   },
@@ -404,6 +610,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  payBtnDisabled: {
+    backgroundColor: COLORS.accentDisabled,
+  },
   payBtnText: {
     fontSize: 15,
     fontWeight: "600",
@@ -412,4 +621,4 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.85,
   },
-});
+}); 
