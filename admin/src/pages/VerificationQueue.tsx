@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { apiClient, getApiErrorMessage } from "../api/client";
 import { useMembers } from "../context/MembersContext";
 import type {
   MemberRecord,
@@ -11,6 +12,19 @@ import "../styles/verification.css";
 type VerificationFilterKey = "All" | VerificationStatus;
 type MatchAnswer = "yes" | "no" | null;
 
+interface KycQueueItem {
+  id: string;
+  name: string;
+  mobile: string;
+  city: string | null;
+  plan: PlanType;
+  verification_status: VerificationStatus;
+  kyc_document_type: string | null;
+  kyc_submitted_at: string | null;
+  kyc_reject_reason: string | null;
+  kyc_media_id: string | null;
+}
+
 const PAGE_SIZE = 8;
 
 function getInitials(name: string): string {
@@ -20,11 +34,6 @@ function getInitials(name: string): string {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? "")
     .join("");
-}
-
-function getMockPanNumber(memberId: string): string {
-  const digits = memberId.replace(/\D/g, "").slice(-4).padStart(4, "0");
-  return `ABCDE${digits}F`;
 }
 
 function getPlanBadgeClass(plan: PlanType): string {
@@ -75,116 +84,91 @@ function buildPagination(
   return [1, "...", current - 1, current, current + 1, "...", total];
 }
 
-function buildSamplePanSvg(member: MemberRecord, panNumber: string): string {
-  const safeName = member.name.replace(/[<>&"]/g, "");
-  const safeDob = member.personal.dob.replace(/[<>&"]/g, "");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
-    <defs>
-      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#bfe3f7"/>
-        <stop offset="50%" stop-color="#dcf0fb"/>
-        <stop offset="100%" stop-color="#a6d5f1"/>
-      </linearGradient>
-    </defs>
-    <rect width="800" height="500" rx="20" fill="url(#bg)"/>
-    <text x="40" y="64" font-family="Arial,sans-serif" font-size="24" font-weight="700" fill="#132536">INCOME TAX DEPARTMENT</text>
-    <text x="760" y="64" text-anchor="end" font-family="Arial,sans-serif" font-size="24" font-weight="700" fill="#132536">GOVT. OF INDIA</text>
-    <line x1="40" y1="86" x2="760" y2="86" stroke="#132536" stroke-opacity="0.25" stroke-width="2"/>
-    <text x="400" y="128" text-anchor="middle" font-family="Arial,sans-serif" font-size="20" font-weight="700" fill="#1a3a54">PERMANENT ACCOUNT NUMBER CARD (SAMPLE PREVIEW)</text>
-    <text x="40" y="210" font-family="Arial,sans-serif" font-size="16" fill="#2c4c68">Name</text>
-    <text x="40" y="242" font-family="Arial,sans-serif" font-size="26" font-weight="700" fill="#0e1e2e">${safeName.toUpperCase()}</text>
-    <text x="40" y="302" font-family="Arial,sans-serif" font-size="16" fill="#2c4c68">Date of Birth</text>
-    <text x="40" y="332" font-family="Arial,sans-serif" font-size="24" font-weight="700" fill="#0e1e2e">${safeDob}</text>
-    <text x="40" y="394" font-family="Arial,sans-serif" font-size="16" fill="#2c4c68">PAN Number</text>
-    <text x="40" y="432" font-family="Arial,sans-serif" font-size="34" font-weight="800" fill="#0d1f30" letter-spacing="3">${panNumber}</text>
-    <rect x="570" y="160" width="180" height="215" rx="10" fill="#d9eaf5" stroke="#ffffff" stroke-width="4"/>
-    <text x="660" y="280" text-anchor="middle" font-family="Arial,sans-serif" font-size="48" font-weight="700" fill="#2b4c6b">${getInitials(member.name)}</text>
-    <text x="400" y="476" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#2c4c68">Mock preview for admin verification UI — replace with uploaded KYC file from backend</text>
-  </svg>`;
+function buildEmptyMember(item: KycQueueItem): MemberRecord {
+  return {
+    id: item.id,
+    name: item.name,
+    age: 0,
+    gender: "Male",
+    managedBy: "Self",
+    subCaste: "",
+    city: item.city ?? "",
+    plan: item.plan,
+    verificationStatus: item.verification_status,
+    accountStatus: "Active",
+    profileCompletion: 0,
+    joined: item.kyc_submitted_at ?? "",
+    avatarUrl: null,
+    about: "",
+    personal: {
+      mobile: item.mobile,
+      email: "",
+      dob: "",
+      timeOfBirth: "",
+      placeOfBirth: "",
+      maritalStatus: "",
+      bloodGroup: "",
+      complexion: "",
+      height: "",
+      weight: "",
+      manglik: "",
+      physicalDisability: "",
+      diet: "",
+      spectacles: "",
+    },
+    address: {
+      country: "",
+      state: "",
+      city: item.city ?? "",
+      landmark: "",
+      houseFlatNo: "",
+      pincode: "",
+    },
+    family: {
+      fatherName: "",
+      motherName: "",
+      parentMobile: "",
+      brothers: "",
+      sisters: "",
+      nativeRegion: "",
+      nativeVillage: "",
+      wealth: "",
+      relatives: "",
+    },
+    educationProfession: {
+      education: "",
+      profession: "",
+      jobLocation: "",
+      annualIncome: "",
+    },
+    photos: [],
+    expectations: {
+      age: "",
+      height: "",
+      diet: "",
+      maritalStatus: "",
+      caste: "",
+      manglik: "",
+      preferredCountry: "",
+      preferredCity: "",
+      education: "",
+      earning: "",
+    },
+    subscriptions: [],
+    requests: [],
+    requestTotals: { Accepted: 0, Received: 0, Sent: 0, Declined: 0 },
+  };
 }
 
-function SamplePanCard({
+function VerificationDetailView({
   member,
-  panNumber,
+  kycItem,
+  onUpdated,
 }: {
   member: MemberRecord;
-  panNumber: string;
+  kycItem?: KycQueueItem;
+  onUpdated: () => Promise<void>;
 }) {
-  return (
-    <div className="vq-pan-card">
-      <div className="vq-pan-watermark">SAMPLE</div>
-
-      <div>
-        <div className="vq-pan-top">
-          <div className="vq-pan-dept">
-            <strong>INCOME TAX DEPARTMENT</strong>
-            <span>KYC Sample Preview</span>
-          </div>
-          <div className="vq-pan-dept" style={{ textAlign: "right" }}>
-            <strong>GOVT. OF INDIA</strong>
-            <span>{member.id}</span>
-          </div>
-        </div>
-        <div className="vq-pan-title">PERMANENT ACCOUNT NUMBER CARD</div>
-      </div>
-
-      <div className="vq-pan-body">
-        <div className="vq-pan-fields">
-          <div>
-            <span className="vq-pan-field-label">Name</span>
-            <span className="vq-pan-field-val">
-              {member.name.toUpperCase()}
-            </span>
-          </div>
-          <div>
-            <span className="vq-pan-field-label">Date of Birth</span>
-            <span className="vq-pan-field-val">{member.personal.dob}</span>
-          </div>
-          <div>
-            <span className="vq-pan-field-label">PAN Number</span>
-            <span className="vq-pan-number">{panNumber}</span>
-          </div>
-        </div>
-
-        <div className="vq-pan-photo">
-          {member.avatarUrl ? (
-            <img src={member.avatarUrl} alt={member.name} />
-          ) : (
-            getInitials(member.name)
-          )}
-        </div>
-      </div>
-
-      <div className="vq-pan-bottom">
-        <div className="vq-pan-qr" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="100%" height="100%" fill="#132536">
-            <rect x="1" y="1" width="7" height="7" />
-            <rect x="2.5" y="2.5" width="4" height="4" fill="#fff" />
-            <rect x="3.5" y="3.5" width="2" height="2" />
-            <rect x="16" y="1" width="7" height="7" />
-            <rect x="17.5" y="2.5" width="4" height="4" fill="#fff" />
-            <rect x="18.5" y="3.5" width="2" height="2" />
-            <rect x="1" y="16" width="7" height="7" />
-            <rect x="2.5" y="17.5" width="4" height="4" fill="#fff" />
-            <rect x="3.5" y="18.5" width="2" height="2" />
-            <rect x="10" y="2" width="2" height="2" />
-            <rect x="13" y="4" width="2" height="4" />
-            <rect x="10" y="10" width="4" height="4" />
-            <rect x="16" y="12" width="3" height="2" />
-            <rect x="20" y="16" width="3" height="3" />
-            <rect x="11" y="17" width="3" height="6" />
-            <rect x="16" y="19" width="2" height="4" />
-          </svg>
-        </div>
-        <span className="vq-pan-sign">
-          {member.name.split(/\s+/)[0]} {member.name.split(/\s+/)[1]?.[0] ?? ""}.
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function VerificationDetailView({ member }: { member: MemberRecord }) {
   const navigate = useNavigate();
   const { updateVerificationStatus } = useMembers();
 
@@ -194,10 +178,43 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
   const [dobMatches, setDobMatches] = useState<MatchAnswer>(
     member.verificationStatus === "Verified" ? "yes" : null
   );
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(kycItem?.kyc_reject_reason ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [docObjectUrl, setDocObjectUrl] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  const mediaId = kycItem?.kyc_media_id ?? null;
+  const hasDocument = Boolean(mediaId);
+  const docType = kycItem?.kyc_document_type || "KYC Document";
+  const statusMeta = getStatusBadgeMeta(member.verificationStatus);
+
+  useEffect(() => {
+    if (!mediaId) {
+      setDocObjectUrl(null);
+      return;
+    }
+
+    let active = true;
+    let createdUrl: string | null = null;
+
+    apiClient
+      .get<Blob>(`/media/object/${mediaId}`, { responseType: "blob" })
+      .then((res) => {
+        if (!active) return;
+        createdUrl = URL.createObjectURL(res.data);
+        setDocObjectUrl(createdUrl);
+      })
+      .catch(() => {
+        if (active) setDocObjectUrl(null);
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [mediaId]);
 
   useEffect(() => {
     if (!toast) return;
@@ -205,25 +222,32 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const statusMeta = getStatusBadgeMeta(member.verificationStatus);
-  const hasDocument = member.verificationStatus !== "Not Submitted";
-  const panNumber = getMockPanNumber(member.id);
-
-  const handleDownload = () => {
-    const svgContent = buildSamplePanSvg(member, panNumber);
-    const blob = new Blob([svgContent], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${member.id}-pan-preview.svg`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    setToast("Sample document downloaded");
+  const handleDownload = async () => {
+    if (!mediaId) return;
+    try {
+      const res = await apiClient.get<Blob>(`/media/object/${mediaId}`, {
+        responseType: "blob",
+      });
+      const ext = res.data.type.includes("png")
+        ? "png"
+        : res.data.type.includes("webp")
+          ? "webp"
+          : "jpg";
+      const url = URL.createObjectURL(res.data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${member.id}-kyc.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setToast("KYC document downloaded");
+    } catch (err) {
+      setToast(getApiErrorMessage(err, "Failed to download KYC document."));
+    }
   };
 
-  const handleApprove = () => {
+  const handleApprove = async () => {
     if (!hasDocument) return;
     if (nameMatches === "no" || dobMatches === "no") {
       setError(
@@ -232,19 +256,35 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
       return;
     }
     setError(null);
-    updateVerificationStatus(member.id, "Verified");
-    setToast(`${member.name} approved and marked as Verified`);
+    setSubmitting(true);
+    try {
+      await updateVerificationStatus(member.id, "Verified");
+      await onUpdated();
+      setToast(`${member.name} approved and marked as Verified`);
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to approve verification."));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleReject = () => {
+  const handleReject = async () => {
     if (!hasDocument) return;
     if (!reason.trim()) {
       setError("Please enter a rejection reason to send to the member.");
       return;
     }
     setError(null);
-    updateVerificationStatus(member.id, "Not Submitted");
-    setToast(`Verification rejected for ${member.name}`);
+    setSubmitting(true);
+    try {
+      await updateVerificationStatus(member.id, "Not Submitted", reason.trim());
+      await onUpdated();
+      setToast(`Verification rejected for ${member.name}`);
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to reject verification."));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -284,8 +324,9 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
         <div className="vq-header-info">
           <h2 className="vq-name">{member.name}</h2>
           <p className="vq-meta">
-            {member.id} &bull; {member.age} &bull; {member.city} &bull;{" "}
-            {member.educationProfession.profession} &bull; Managed by{" "}
+            {member.id} &bull; {member.age || "--"} &bull;{" "}
+            {member.city || "--"} &bull;{" "}
+            {member.educationProfession.profession || "--"} &bull; Managed by{" "}
             {member.managedBy}
           </p>
           <div className="vq-badges">
@@ -309,17 +350,21 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
       </div>
 
       <div className="vq-detail-grid">
-        {/* Left card: Submitted Document */}
         <div className="vq-card">
           <h3 className="vq-doc-heading">Submitted Document</h3>
           <p className="vq-doc-type">
-            {hasDocument ? "PAN Card" : "No Document Uploaded"}
+            {hasDocument ? docType : "No Document Uploaded"}
           </p>
 
           <div className="vq-doc-frame">
-            {hasDocument ? (
+            {hasDocument && docObjectUrl ? (
               <>
-                <SamplePanCard member={member} panNumber={panNumber} />
+                <img
+                  src={docObjectUrl}
+                  alt={`${member.name} ${docType}`}
+                  className="vq-photo-img"
+                  style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                />
                 <div className="vq-doc-actions">
                   <button
                     type="button"
@@ -382,20 +427,16 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
                   <rect x="3" y="4" width="18" height="16" rx="2" />
                   <path d="M8 10h8M8 14h5" />
                 </svg>
-                <span>This member has not submitted an ID document yet.</span>
+                <span>
+                  {hasDocument
+                    ? "Loading uploaded ID document..."
+                    : "This member has not submitted an ID document yet."}
+                </span>
               </div>
             )}
           </div>
-
-          {hasDocument ? (
-            <p className="vq-doc-sample-note">
-              Sample preview rendered for demo — connect to uploaded KYC media
-              URLs once the backend endpoint is ready.
-            </p>
-          ) : null}
         </div>
 
-        {/* Right card: Verification Checklist & Actions */}
         <div className="vq-card vq-review-card">
           <div className="vq-info-grid">
             <div className="vq-info-item">
@@ -403,13 +444,13 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
               <span className="vq-info-value">{member.name}</span>
             </div>
             <div className="vq-info-item">
-              <span className="vq-info-label">Date of Birth</span>
-              <span className="vq-info-value">{member.personal.dob}</span>
+              <span className="vq-info-label">Document Type</span>
+              <span className="vq-info-value">{docType}</span>
             </div>
             <div className="vq-info-item">
-              <span className="vq-info-label">PAN Card Number</span>
+              <span className="vq-info-label">Submitted At</span>
               <span className="vq-info-value">
-                {hasDocument ? panNumber : "Not submitted"}
+                {kycItem?.kyc_submitted_at || "Not submitted"}
               </span>
             </div>
             <div className="vq-info-item">
@@ -518,7 +559,7 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
             <button
               type="button"
               className="vq-btn-reject"
-              disabled={!hasDocument}
+              disabled={!hasDocument || submitting}
               onClick={handleReject}
             >
               Reject
@@ -527,19 +568,23 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
               type="button"
               className="vq-btn-approve"
               disabled={
-                !hasDocument || member.verificationStatus === "Verified"
+                !hasDocument ||
+                submitting ||
+                member.verificationStatus === "Verified"
               }
               onClick={handleApprove}
             >
               {member.verificationStatus === "Verified"
                 ? "Already Verified"
-                : "Approve & mark verified"}
+                : submitting
+                  ? "Saving..."
+                  : "Approve & mark verified"}
             </button>
           </div>
         </div>
       </div>
 
-      {previewOpen ? (
+      {previewOpen && docObjectUrl ? (
         <div
           className="vq-modal-backdrop"
           onClick={() => setPreviewOpen(false)}
@@ -547,7 +592,7 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
           <div className="vq-modal" onClick={(e) => e.stopPropagation()}>
             <div className="vq-modal-header">
               <h3 className="vq-modal-title">
-                PAN Card Preview &bull; {member.name} ({member.id})
+                {docType} Preview &bull; {member.name} ({member.id})
               </h3>
               <button
                 type="button"
@@ -572,7 +617,11 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
             </div>
             <div className="vq-modal-body">
               <div className="vq-modal-doc-frame">
-                <SamplePanCard member={member} panNumber={panNumber} />
+                <img
+                  src={docObjectUrl}
+                  alt={`${member.name} ${docType}`}
+                  style={{ width: "100%", height: "auto", display: "block" }}
+                />
               </div>
             </div>
           </div>
@@ -587,12 +636,39 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
 export function VerificationQueue() {
   const { memberId } = useParams<{ memberId?: string }>();
   const navigate = useNavigate();
-  const { members } = useMembers();
+  const { members, refreshAll } = useMembers();
 
+  const [queueItems, setQueueItems] = useState<KycQueueItem[]>([]);
+  const [loadingQueue, setLoadingQueue] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] =
-    useState<VerificationFilterKey>("All");
+    useState<VerificationFilterKey>("Pending");
   const [page, setPage] = useState(1);
+
+  const loadQueue = async (statusFilter: VerificationFilterKey) => {
+    setLoadingQueue(true);
+    try {
+      const targetStatus = statusFilter === "All" ? "Pending" : statusFilter;
+      const res = await apiClient.get<{ items?: KycQueueItem[] }>(
+        `/admin/verification?status=${encodeURIComponent(targetStatus)}`
+      );
+      setQueueItems(res.data.items ?? []);
+    } catch {
+      setQueueItems([]);
+    } finally {
+      setLoadingQueue(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadQueue(activeFilter);
+  }, [activeFilter]);
+
+  const membersById = useMemo(() => {
+    const map = new Map<string, MemberRecord>();
+    members.forEach((m) => map.set(m.id, m));
+    return map;
+  }, [members]);
 
   const counts = useMemo(() => {
     let verified = 0;
@@ -611,42 +687,43 @@ export function VerificationQueue() {
     };
   }, [members]);
 
-  const filteredMembers = useMemo(() => {
+  const rows = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return members.filter((member) => {
-      if (
-        activeFilter !== "All" &&
-        member.verificationStatus !== activeFilter
-      ) {
-        return false;
-      }
-      if (query) {
-        const matches =
-          member.id.toLowerCase().includes(query) ||
-          member.name.toLowerCase().includes(query) ||
-          member.subCaste.toLowerCase().includes(query) ||
-          member.city.toLowerCase().includes(query) ||
-          member.personal.email.toLowerCase().includes(query);
-        if (!matches) return false;
-      }
-      return true;
-    });
-  }, [members, activeFilter, searchQuery]);
+    const source =
+      activeFilter === "All"
+        ? members.map((m) => ({
+            kyc: undefined as KycQueueItem | undefined,
+            member: m,
+          }))
+        : queueItems.map((item) => ({
+            kyc: item,
+            member: membersById.get(item.id) ?? buildEmptyMember(item),
+          }));
 
-  const totalPages = Math.max(
-    1,
-    Math.ceil(filteredMembers.length / PAGE_SIZE)
-  );
+    return source.filter(({ member }) => {
+      if (!query) return true;
+      return (
+        member.id.toLowerCase().includes(query) ||
+        member.name.toLowerCase().includes(query) ||
+        member.city.toLowerCase().includes(query) ||
+        member.personal.mobile.toLowerCase().includes(query)
+      );
+    });
+  }, [activeFilter, members, membersById, queueItems, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
 
   const pagedRows = useMemo(() => {
     const start = (safePage - 1) * PAGE_SIZE;
-    return filteredMembers.slice(start, start + PAGE_SIZE);
-  }, [filteredMembers, safePage]);
+    return rows.slice(start, start + PAGE_SIZE);
+  }, [rows, safePage]);
 
   if (memberId) {
-    const selectedMember = members.find((item) => item.id === memberId);
-    if (!selectedMember) {
+    const kycMatch = queueItems.find((item) => item.id === memberId);
+    const memberMatch = membersById.get(memberId);
+
+    if (!memberMatch && !kycMatch) {
       return (
         <div className="vq-wrap">
           <button
@@ -673,17 +750,23 @@ export function VerificationQueue() {
         </div>
       );
     }
+
+    const resolvedMember = memberMatch ?? buildEmptyMember(kycMatch!);
+
     return (
       <VerificationDetailView
-        key={selectedMember.id}
-        member={selectedMember}
+        key={resolvedMember.id}
+        member={resolvedMember}
+        kycItem={kycMatch}
+        onUpdated={async () => {
+          await Promise.all([refreshAll(), loadQueue(activeFilter)]);
+        }}
       />
     );
   }
 
-  const startIndex =
-    filteredMembers.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
-  const endIndex = Math.min(safePage * PAGE_SIZE, filteredMembers.length);
+  const startIndex = rows.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
+  const endIndex = Math.min(safePage * PAGE_SIZE, rows.length);
 
   const filterTabs: ReadonlyArray<{
     key: VerificationFilterKey;
@@ -781,8 +864,14 @@ export function VerificationQueue() {
               </tr>
             </thead>
             <tbody>
-              {pagedRows.length > 0 ? (
-                pagedRows.map((member) => {
+              {loadingQueue && pagedRows.length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="vq-empty-row">
+                    Loading verification queue...
+                  </td>
+                </tr>
+              ) : pagedRows.length > 0 ? (
+                pagedRows.map(({ member }) => {
                   const statusMeta = getStatusBadgeMeta(
                     member.verificationStatus
                   );
@@ -790,10 +879,10 @@ export function VerificationQueue() {
                     <tr key={member.id}>
                       <td>{member.id}</td>
                       <td>{member.name}</td>
-                      <td>{member.age}</td>
+                      <td>{member.age || "--"}</td>
                       <td>{member.gender}</td>
                       <td>{member.managedBy}</td>
-                      <td>{member.subCaste}</td>
+                      <td>{member.subCaste || "--"}</td>
                       <td>
                         <span className={getPlanBadgeClass(member.plan)}>
                           {member.plan}
@@ -804,7 +893,11 @@ export function VerificationQueue() {
                           {statusMeta.label}
                         </span>
                       </td>
-                      <td>{member.profileCompletion}%</td>
+                      <td>
+                        {typeof member.profileCompletion === "number"
+                          ? `${member.profileCompletion}%`
+                          : "--"}
+                      </td>
                       <td>{member.joined}</td>
                       <td>
                         <button
@@ -832,11 +925,11 @@ export function VerificationQueue() {
         </div>
       </div>
 
-      {filteredMembers.length > 0 ? (
+      {rows.length > 0 ? (
         <div className="vq-pagination">
           <span className="vq-page-summary">
             Showing {startIndex}–{endIndex} of{" "}
-            {filteredMembers.length.toLocaleString("en-IN")}
+            {rows.length.toLocaleString("en-IN")}
           </span>
           <div className="vq-page-controls">
             <button

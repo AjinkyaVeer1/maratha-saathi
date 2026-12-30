@@ -45,7 +45,7 @@ function renderStatusBadge(member: MemberRecord) {
 
 export function Users() {
   const navigate = useNavigate();
-  const { members } = useMembers();
+  const { members, loading, error } = useMembers();
 
   const [searchInput, setSearchInput] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
@@ -64,7 +64,8 @@ export function Users() {
           member.name.toLowerCase().includes(query) ||
           member.subCaste.toLowerCase().includes(query) ||
           member.city.toLowerCase().includes(query) ||
-          member.personal.email.toLowerCase().includes(query);
+          member.personal.email.toLowerCase().includes(query) ||
+          member.personal.mobile.toLowerCase().includes(query);
         if (!matchesText) return false;
       }
 
@@ -104,7 +105,7 @@ export function Users() {
         if (
           appliedFilters.status === "Incomplete profile" &&
           member.verificationStatus !== "Not Submitted" &&
-          member.profileCompletion >= 85
+          (member.profileCompletion ?? 0) >= 85
         ) {
           return false;
         }
@@ -143,10 +144,10 @@ export function Users() {
   const columns: ReadonlyArray<TableColumn<MemberRecord>> = [
     { key: "id", header: "User ID", render: (m) => m.id },
     { key: "name", header: "Name", render: (m) => m.name },
-    { key: "age", header: "Age", render: (m) => m.age },
+    { key: "age", header: "Age", render: (m) => m.age || "--" },
     { key: "gender", header: "Gender", render: (m) => m.gender },
     { key: "managedBy", header: "Managed By", render: (m) => m.managedBy },
-    { key: "subCaste", header: "Sub Caste", render: (m) => m.subCaste },
+    { key: "subCaste", header: "Sub Caste", render: (m) => m.subCaste || "--" },
     {
       key: "plan",
       header: "Plan",
@@ -160,7 +161,10 @@ export function Users() {
     {
       key: "profile",
       header: "Profile",
-      render: (m) => `${m.profileCompletion}%`,
+      render: (m) =>
+        typeof m.profileCompletion === "number"
+          ? `${m.profileCompletion}%`
+          : "--",
     },
     { key: "joined", header: "Joined", render: (m) => m.joined },
     {
@@ -184,11 +188,11 @@ export function Users() {
 
   return (
     <div className="ms-members-page">
-      {/* Uses real mock count; swap with backend totalCount once wired */}
       <h2 className="ms-members-heading">
         {filteredMembers.length.toLocaleString("en-IN")}{" "}
         {hasActiveCriteria ? "matching profiles" : "registered profiles"}
       </h2>
+      {error ? <p className="ms-table-empty">{error}</p> : null}
 
       <div className="ms-filter-card">
         <form className="ms-search-form" onSubmit={handleApply}>
@@ -284,6 +288,9 @@ export function Users() {
         columns={columns}
         data={paginatedRows}
         rowKey={(row) => row.id}
+        emptyMessage={
+          loading ? "Loading members..." : "No records match the current filters."
+        }
         page={page}
         pageSize={PAGE_SIZE}
         totalItems={filteredMembers.length}

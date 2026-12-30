@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { getApiErrorMessage } from "../api/client";
 import {
   type ReportPriority,
   type ReportRecord,
@@ -174,8 +175,9 @@ function ReportDetailView({
   onSaved,
 }: ReportDetailViewProps) {
   const navigate = useNavigate();
-  const { updateReportStatus } = useMembers();
+  const { updateReportStatus, refreshAll } = useMembers();
   const [draftStatus, setDraftStatus] = useState<ReportStatus>(report.status);
+  const [saving, setSaving] = useState(false);
 
   const displayName = member?.name ?? "Unknown Member";
   const displayId = member?.id ?? report.memberId;
@@ -183,10 +185,18 @@ function ReportDetailView({
     ? getVerificationBadge(member.verificationStatus)
     : null;
 
-  const handleSave = () => {
-    updateReportStatus(report.id, draftStatus);
-    onSaved(`Ticket #${report.ticket} updated to ${draftStatus}`);
-    navigate("/reports");
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await updateReportStatus(report.id, draftStatus);
+      await refreshAll();
+      onSaved(`Ticket #${report.ticket} updated to ${draftStatus}`);
+      navigate("/reports");
+    } catch (err) {
+      onSaved(getApiErrorMessage(err, "Failed to update report status."));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -314,8 +324,13 @@ function ReportDetailView({
           >
             Cancel
           </button>
-          <button type="button" className="rep-btn-save" onClick={handleSave}>
-            Save
+          <button
+            type="button"
+            className="rep-btn-save"
+            disabled={saving}
+            onClick={handleSave}
+          >
+            {saving ? "Saving..." : "Save"}
           </button>
         </div>
       </div>
@@ -326,7 +341,7 @@ function ReportDetailView({
 export function Reports() {
   const { ticketId } = useParams<{ ticketId?: string }>();
   const navigate = useNavigate();
-  const { members, reports } = useMembers();
+  const { members, reports, loading } = useMembers();
   const filterRowRef = useRef<HTMLDivElement | null>(null);
 
   const [searchInput, setSearchInput] = useState("");
@@ -458,7 +473,9 @@ export function Reports() {
             </svg>
             <span>Reports</span>
           </button>
-          <div className="rep-card">Report ticket not found.</div>
+          <div className="rep-card">
+            {loading ? "Loading report..." : "Report ticket not found."}
+          </div>
           {toast ? <div className="rep-toast">{toast}</div> : null}
         </div>
       );
@@ -580,7 +597,13 @@ export function Reports() {
               </tr>
             </thead>
             <tbody>
-              {pagedRows.length > 0 ? (
+              {loading && pagedRows.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="rep-empty-row">
+                    Loading reports...
+                  </td>
+                </tr>
+              ) : pagedRows.length > 0 ? (
                 pagedRows.map((report) => {
                   const member = membersById.get(report.memberId);
                   return (

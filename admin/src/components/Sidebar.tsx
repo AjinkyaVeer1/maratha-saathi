@@ -5,7 +5,6 @@ import {
   Bell,
   CreditCard,
   Crown,
-  Database,
   FilePlus,
   Files,
   FileText,
@@ -20,11 +19,17 @@ import logoSvg from "../assets/logo.svg";
 
 type NavIcon = ComponentType<{ size?: number; strokeWidth?: number }>;
 
+export interface NavBadges {
+  verification?: number;
+  reports?: number;
+  notifications?: number;
+}
+
 export interface NavItem {
   label: string;
   path: string;
   icon: NavIcon;
-  badge?: number;
+  badgeKey?: keyof NavBadges;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -34,15 +39,24 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Verification",
     path: "/verification",
     icon: UserCheck,
-    badge: 18,
+    badgeKey: "verification",
   },
   { label: "Live Activity", path: "/live-activity", icon: Activity },
   { label: "Subscriptions", path: "/subscriptions", icon: Crown },
   { label: "Payments", path: "/payments", icon: CreditCard },
-  { label: "Reports", path: "/reports", icon: FileText, badge: 12 },
+  {
+    label: "Reports",
+    path: "/reports",
+    icon: FileText,
+    badgeKey: "reports",
+  },
   { label: "Team", path: "/teams", icon: UsersRound },
-  
-  { label: "Notification", path: "/notifications", icon: Bell, badge: 20 },
+  {
+    label: "Notification",
+    path: "/notifications",
+    icon: Bell,
+    badgeKey: "notifications",
+  },
   { label: "Content", path: "/content", icon: Files },
   { label: "Blogs", path: "/blogs", icon: FilePlus },
   { label: "Coupons", path: "/coupons", icon: Ticket },
@@ -51,9 +65,10 @@ export const NAV_ITEMS: NavItem[] = [
 interface SidebarProps {
   open: boolean;
   onClose: () => void;
+  badges?: NavBadges;
 }
 
-export function Sidebar({ open, onClose }: SidebarProps) {
+export function Sidebar({ open, onClose, badges }: SidebarProps) {
   return (
     <>
       {open ? (
@@ -88,6 +103,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
         <nav className="admin-nav">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
+            const badgeCount = item.badgeKey ? badges?.[item.badgeKey] : undefined;
             return (
               <NavLink
                 key={item.path}
@@ -101,8 +117,8 @@ export function Sidebar({ open, onClose }: SidebarProps) {
                   <Icon size={17} strokeWidth={1.85} />
                 </span>
                 <span className="admin-nav-label">{item.label}</span>
-                {typeof item.badge === "number" && item.badge > 0 ? (
-                  <span className="admin-nav-badge">{item.badge}</span>
+                {typeof badgeCount === "number" && badgeCount > 0 ? (
+                  <span className="admin-nav-badge">{badgeCount}</span>
                 ) : null}
               </NavLink>
             );

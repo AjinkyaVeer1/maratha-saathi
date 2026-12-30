@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { apiClient, getApiErrorMessage } from "../api/client";
 import { useMembers } from "../context/MembersContext";
 import type { GenderType, ManagedByType, PlanType } from "../types/member";
 import "../styles/subscriptions.css";
@@ -144,6 +145,10 @@ export function Subscriptions() {
   const { members } = useMembers();
   const filterRowRef = useRef<HTMLDivElement | null>(null);
 
+  const [rows, setRows] = useState<SubscriptionRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   const [searchInput, setSearchInput] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [draftFilters, setDraftFilters] =
@@ -177,56 +182,85 @@ export function Subscriptions() {
     };
   }, []);
 
-  const allRows = useMemo<SubscriptionRow[]>(() => {
-    const rows: SubscriptionRow[] = [];
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
 
-    members.forEach((member) => {
-      if (member.subscriptions.length > 0) {
-        member.subscriptions.forEach((sub) => {
-          rows.push({
-            rowKey: `${member.id}-${sub.id}`,
-            memberId: member.id,
-            userId: member.id,
-            name: member.name,
-            age: member.age,
-            gender: member.gender,
-            managedBy: member.managedBy,
-            amount: sub.amount,
-            method: sub.method,
-            upiReference: sub.upiReference,
-            started: sub.started,
-            ends: sub.ends,
-            plan: sub.plan,
-            status: sub.status,
-          });
-        });
-      } else {
-        rows.push({
-          rowKey: `${member.id}-free`,
-          memberId: member.id,
-          userId: member.id,
-          name: member.name,
-          age: member.age,
-          gender: member.gender,
-          managedBy: member.managedBy,
-          amount: "--",
-          method: "--",
-          upiReference: "--",
-          started: member.joined,
-          ends: "--",
-          plan: member.plan,
-          status: member.accountStatus === "Suspended" ? "Expired" : "Active",
-        });
-      }
-    });
+    Promise.all([
+      apiClient.get<{ subscriptions?: Array<Record<string, unknown>> }>(
+        "/admin/subscriptions"
+      ),
+      apiClient.get<{ payments?: Array<Record<string, unknown>> }>(
+        "/admin/payments"
+      ),
+    ])
+      .then(([subRes, payRes]) => {
+        if (!active) return;
 
-    return rows;
+        const memberMap = new Map(members.map((m) => [m.id, m]));
+        const paymentBySub = new Map<string, Record<string, unknown>>();
+        for (const p of payRes.data.payments ?? []) {
+          if (p.subscription_id) {
+            paymentBySub.set(String(p.subscription_id), p);
+          }
+        }
+
+        const mapped: SubscriptionRow[] = (
+          subRes.data.subscriptions ?? []
+        ).map((s, idx) => {
+          const memberId = String(s.member_id ?? "");
+          const member = memberMap.get(memberId);
+          const subId = String(s.id ?? `sub-${idx}`);
+          const pay = paymentBySub.get(subId);
+          const amountPaise = Number(pay?.amount_paise ?? 0) || 0;
+          const plan: PlanType =
+            s.plan === "Gold" ? "Gold" : s.plan === "Silver" ? "Silver" : "Free";
+          const status: SubscriptionStatus =
+            s.status === "Expired" || s.status === "Cancelled"
+              ? "Expired"
+              : "Active";
+
+          return {
+            rowKey: `${memberId}-${subId}`,
+            memberId,
+            userId: memberId,
+            name: String(s.member_name ?? member?.name ?? "Member"),
+            age: member?.age ?? 0,
+            gender: (member?.gender ?? "Male") as GenderType,
+            managedBy: (member?.managedBy ?? "Self") as ManagedByType,
+            amount:
+              amountPaise > 0
+                ? `₹${Math.round(amountPaise / 100).toLocaleString("en-IN")}`
+                : "--",
+            method: pay?.gateway_ref ? "Gateway" : "UPI",
+            upiReference: String(pay?.gateway_ref ?? subId),
+            started: String(s.started_at ?? "").slice(0, 10),
+            ends: String(s.expires_at ?? "").slice(0, 10),
+            plan,
+            status,
+          };
+        });
+
+        setRows(mapped);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(getApiErrorMessage(err, "Failed to load subscriptions."));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [members]);
 
   const filteredRows = useMemo(() => {
     const query = appliedQuery.trim().toLowerCase();
 
-    return allRows.filter((row) => {
+    return rows.filter((row) => {
       if (query) {
         const matches =
           row.userId.toLowerCase().includes(query) ||
@@ -257,7 +291,7 @@ export function Subscriptions() {
 
       return true;
     });
-  }, [allRows, appliedQuery, appliedFilters]);
+  }, [rows, appliedQuery, appliedFilters]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -299,11 +333,11 @@ export function Subscriptions() {
 
   return (
     <div className="sub-wrap">
-      {/* Uses live mock count; swap with backend totalCount once wired */}
       <h2 className="sub-heading">
         {filteredRows.length.toLocaleString("en-IN")}{" "}
         {hasActiveCriteria ? "matching subscriptions" : "Subscribed profiles"}
       </h2>
+      {error ? <p className="sub-empty-row">{error}</p> : null}
 
       <div className="sub-filter-card">
         <form className="sub-search-form" onSubmit={handleApply}>
@@ -424,7 +458,13 @@ export function Subscriptions() {
               </tr>
             </thead>
             <tbody>
-              {pagedRows.length > 0 ? (
+              {loading && pagedRows.length === 0 ? (
+                <tr>
+                  <td colSpan={12} className="sub-empty-row">
+                    Loading subscriptions...
+                  </td>
+                </tr>
+              ) : pagedRows.length > 0 ? (
                 pagedRows.map((row) => (
                   <tr key={row.rowKey}>
                     <td>
@@ -445,7 +485,7 @@ export function Subscriptions() {
                         {row.name}
                       </button>
                     </td>
-                    <td>{row.age}</td>
+                    <td>{row.age || "--"}</td>
                     <td>{row.gender}</td>
                     <td>{row.managedBy}</td>
                     <td>{row.amount}</td>

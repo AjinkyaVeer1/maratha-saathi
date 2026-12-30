@@ -1,7 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ChevronDown, LogOut, Menu } from "lucide-react";
-import { NAV_ITEMS, Sidebar } from "./Sidebar";
+import {
+  ADMIN_TOKEN_KEY,
+  apiClient,
+  configureUnauthorizedHandler,
+} from "../api/client";
+import { NAV_ITEMS, type NavBadges, Sidebar } from "./Sidebar";
 
 function getInitials(name: string): string {
   return name
@@ -18,17 +23,57 @@ export function Layout() {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [badges, setBadges] = useState<NavBadges>({});
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const adminName = localStorage.getItem("ms_admin_name") || "Tanmay Kelkar";
-  const adminRole = localStorage.getItem("ms_admin_role") || "Super Admin";
-  const adminEmail =
-    localStorage.getItem("ms_admin_email") || "admin@marathasaathi.com";
+  const adminName = localStorage.getItem("ms_admin_name") || "Admin";
+  const adminRole = localStorage.getItem("ms_admin_role") || "Admin";
+  const adminEmail = localStorage.getItem("ms_admin_email") || "";
 
   const activeNav = NAV_ITEMS.find((item) =>
     location.pathname.startsWith(item.path)
   );
   const pageTitle = activeNav?.label ?? "Dashboard";
+
+  const handleLogout = useCallback(() => {
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
+    localStorage.removeItem("ms_admin_email");
+    localStorage.removeItem("ms_admin_name");
+    localStorage.removeItem("ms_admin_role");
+    navigate("/login", { replace: true });
+  }, [navigate]);
+
+  useEffect(() => {
+    configureUnauthorizedHandler(handleLogout);
+    return () => configureUnauthorizedHandler(null);
+  }, [handleLogout]);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<{
+        stats?: {
+          pendingVerification?: number;
+          openReports?: number;
+          notificationsCount?: number;
+        };
+      }>("/admin/dashboard")
+      .then((res) => {
+        if (!active || !res.data?.stats) return;
+        setBadges({
+          verification: res.data.stats.pendingVerification ?? 0,
+          reports: res.data.stats.openReports ?? 0,
+          notifications: res.data.stats.notificationsCount ?? 0,
+        });
+      })
+      .catch(() => {
+        // Ignore badge fetch errors so navigation still renders
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [location.pathname]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -55,17 +100,13 @@ export function Layout() {
     };
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem("ms_admin_token");
-    localStorage.removeItem("ms_admin_email");
-    localStorage.removeItem("ms_admin_name");
-    localStorage.removeItem("ms_admin_role");
-    navigate("/login", { replace: true });
-  };
-
   return (
     <div className="admin-shell">
-      <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <Sidebar
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        badges={badges}
+      />
 
       <div className="admin-main">
         <header className="admin-topbar">

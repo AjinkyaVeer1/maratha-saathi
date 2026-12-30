@@ -1,11 +1,15 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMembers } from "../context/MembersContext";
 import "../styles/live-activity.css";
 
 export function LiveActivity() {
   const navigate = useNavigate();
-  const { members, activities } = useMembers();
+  const { members, activities, loading, error, refreshAll } = useMembers();
+
+  useEffect(() => {
+    void refreshAll();
+  }, [refreshAll]);
 
   const memberIds = useMemo(
     () => new Set(members.map((member) => member.id)),
@@ -15,7 +19,13 @@ export function LiveActivity() {
   return (
     <div className="la-wrap">
       <div className="la-card">
-        {activities.length > 0 ? (
+        {error ? (
+          <p className="la-empty" role="alert">
+            {error}
+          </p>
+        ) : loading && activities.length === 0 ? (
+          <p className="la-empty">Loading activity...</p>
+        ) : activities.length > 0 ? (
           <div className="la-list">
             {activities.map((item) => {
               const actorClickable = memberIds.has(item.actorId);

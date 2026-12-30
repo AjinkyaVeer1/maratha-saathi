@@ -1,5 +1,6 @@
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { apiClient, getApiErrorMessage } from "../api/client";
 import {
   BLOG_AUTHORS,
   BLOG_CATEGORIES,
@@ -11,7 +12,6 @@ import {
   getBlogTodayIso,
   useBlogs,
 } from "../context/BlogsContext";
-import { useMembers } from "../context/MembersContext";
 import "../styles/blogs.css";
 
 type StatusTabKey = "All" | BlogStatus;
@@ -36,7 +36,7 @@ const ALLOWED_TAGS = new Set([
   "DIV",
 ]);
 
-const MAX_COVER_BYTES = 1024 * 1024; // 1 MB
+const MAX_COVER_BYTES = 1024 * 1024;
 
 function sanitizeBlogHtml(rawHtml: string): string {
   const parser = new DOMParser();
@@ -216,11 +216,17 @@ function FilterDropdown({
 
 interface DeleteModalProps {
   title: string;
+  submitting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
-function DeleteModal({ title, onCancel, onConfirm }: DeleteModalProps) {
+function DeleteModal({
+  title,
+  submitting,
+  onCancel,
+  onConfirm,
+}: DeleteModalProps) {
   return (
     <div className="blg-modal-backdrop" onClick={onCancel}>
       <div className="blg-modal" onClick={(e) => e.stopPropagation()}>
@@ -233,6 +239,7 @@ function DeleteModal({ title, onCancel, onConfirm }: DeleteModalProps) {
           <button
             type="button"
             className="blg-btn-outline"
+            disabled={submitting}
             onClick={onCancel}
           >
             Cancel
@@ -240,9 +247,10 @@ function DeleteModal({ title, onCancel, onConfirm }: DeleteModalProps) {
           <button
             type="button"
             className="blg-btn-danger-solid"
+            disabled={submitting}
             onClick={onConfirm}
           >
-            Delete post
+            {submitting ? "Deleting..." : "Delete post"}
           </button>
         </div>
       </div>
@@ -258,16 +266,13 @@ interface BlogEditorProps {
 
 function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
   const navigate = useNavigate();
-  const { addActivity } = useMembers();
   const { posts, createPost, updatePost, deletePost } = useBlogs();
 
   const editorRef = useRef<HTMLDivElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const savedRangeRef = useRef<Range | null>(null);
 
-  const [readOnly, setReadOnly] = useState(
-    existing ? initialReadOnly : false
-  );
+  const [readOnly, setReadOnly] = useState(existing ? initialReadOnly : false);
   const [title, setTitle] = useState(existing?.title ?? "");
   const [slug, setSlug] = useState(existing?.slug ?? "");
   const [slugManual, setSlugManual] = useState(Boolean(existing));
@@ -276,7 +281,8 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
   );
   const [summary, setSummary] = useState(existing?.summary ?? "");
   const [contentHtml, setContentHtml] = useState(
-    existing?.contentHtml ?? "<h2>Introduction</h2><p>Write your article here...</p>"
+    existing?.contentHtml ??
+      "<h2>Introduction</h2><p>Write your article here...</p>"
   );
   const [metaTitle, setMetaTitle] = useState(existing?.metaTitle ?? "");
   const [metaTitleManual, setMetaTitleManual] = useState(Boolean(existing));
@@ -296,13 +302,14 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
   const [coverImageUrl, setCoverImageUrl] = useState<string | null>(
     existing?.coverImageUrl ?? null
   );
+  const [coverR2Key, setCoverR2Key] = useState<string | null>(
+    existing?.coverR2Key ?? null
+  );
   const [coverGradient] = useState<string>(
     existing?.coverGradient ??
       DEFAULT_COVER_GRADIENTS[posts.length % DEFAULT_COVER_GRADIENTS.length]
   );
-  const [tags, setTags] = useState<string[]>(
-    existing ? [...existing.tags] : []
-  );
+  const [tags, setTags] = useState<string[]>(existing ? [...existing.tags] : []);
   const [tagInputOpen, setTagInputOpen] = useState(false);
   const [newTag, setNewTag] = useState("");
   const [showInHomeFeed, setShowInHomeFeed] = useState(
@@ -311,6 +318,8 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
 
   const [inlineTool, setInlineTool] = useState<"link" | "image" | null>(null);
   const [inlineUrl, setInlineUrl] = useState("https://");
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -374,7 +383,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
     setError(null);
   };
 
-  const handleCoverUpload = (event: ChangeEvent<HTMLInputElement>) => {
+  const handleCoverUpload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
@@ -388,14 +397,23 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setCoverImageUrl(reader.result);
-        setError(null);
-      }
-    };
-    reader.readAsDataURL(file);
+    setUploadingCover(true);
+    setError(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await apiClient.post<{ key: string; url: string }>(
+        "/media/blog-cover",
+        formData
+      );
+      setCoverR2Key(res.data.key);
+      setCoverImageUrl(res.data.url);
+      onToast("Cover image uploaded");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to upload cover image."));
+    } finally {
+      setUploadingCover(false);
+    }
   };
 
   const handleAddTag = () => {
@@ -408,7 +426,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
     setTagInputOpen(false);
   };
 
-  const handleSave = (overrideStatus?: BlogStatus) => {
+  const handleSave = async (overrideStatus?: BlogStatus) => {
     const nextTitle = title.trim();
     const nextSlug = normalizeBlogSlug(slug || slugifyBlogTitle(nextTitle));
     const currentHtml =
@@ -452,56 +470,57 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
       ),
       metaDescription: (metaDescription.trim() || summary.trim()).slice(0, 160),
       status: nextStatus,
-      publishDate: nextStatus === "Draft" ? publishDate : publishDate || getBlogTodayIso(),
+      publishDate:
+        nextStatus === "Draft"
+          ? publishDate
+          : publishDate || getBlogTodayIso(),
       publishTime,
       author,
       coverImageUrl,
+      coverR2Key,
       coverGradient,
       tags,
       showInHomeFeed,
     };
 
-    if (existing) {
-      updatePost(existing.id, payload);
-      addActivity({
-        actorName: payload.title,
-        actorId: existing.id,
-        actionText: `Blog post updated (${nextStatus})`,
-        tone: nextStatus === "Published" ? "green" : "yellow",
-      });
-      onToast(
-        nextStatus === "Draft" ? "Draft saved" : `Post updated (${nextStatus})`
-      );
-    } else {
-      const created = createPost(payload);
-      addActivity({
-        actorName: created.title,
-        actorId: created.id,
-        actionText: `Blog post created (${nextStatus})`,
-        tone: nextStatus === "Published" ? "green" : "orange",
-      });
-      onToast(
-        nextStatus === "Draft"
-          ? "Blog draft created"
-          : `Blog post saved as ${nextStatus}`
-      );
+    setSaving(true);
+    setError(null);
+    try {
+      if (existing) {
+        await updatePost(existing.id, payload);
+        onToast(
+          nextStatus === "Draft" ? "Draft saved" : `Post updated (${nextStatus})`
+        );
+      } else {
+        const created = await createPost(payload);
+        onToast(
+          created.status === "Draft"
+            ? "Blog draft created"
+            : `Blog post saved as ${created.status}`
+        );
+      }
+      navigate("/blogs");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to save blog post."));
+    } finally {
+      setSaving(false);
     }
-
-    navigate("/blogs");
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!existing) return;
-    deletePost(existing.id);
-    addActivity({
-      actorName: existing.title,
-      actorId: existing.id,
-      actionText: "Blog post deleted by admin",
-      tone: "red",
-    });
-    setDeleteOpen(false);
-    onToast("Blog post deleted");
-    navigate("/blogs");
+    setSaving(true);
+    try {
+      await deletePost(existing.id);
+      setDeleteOpen(false);
+      onToast("Blog post deleted");
+      navigate("/blogs");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to delete blog post."));
+      setDeleteOpen(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const primaryLabel = existing
@@ -570,6 +589,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
             <button
               type="button"
               className="blg-btn-outline danger"
+              disabled={saving}
               onClick={() => setDeleteOpen(true)}
             >
               Delete
@@ -581,18 +601,20 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
               <button
                 type="button"
                 className="blg-btn-outline"
-                onClick={() => handleSave("Draft")}
+                disabled={saving}
+                onClick={() => void handleSave("Draft")}
               >
                 Save draft
               </button>
               <button
                 type="button"
                 className="blg-btn-primary"
+                disabled={saving}
                 onClick={() =>
-                  handleSave(status === "Draft" ? "Published" : status)
+                  void handleSave(status === "Draft" ? "Published" : status)
                 }
               >
-                {primaryLabel}
+                {saving ? "Saving..." : primaryLabel}
               </button>
             </>
           ) : null}
@@ -1034,21 +1056,30 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   className="blg-hidden-file"
-                  onChange={handleCoverUpload}
+                  onChange={(e) => void handleCoverUpload(e)}
                 />
                 <div className="blg-cover-actions">
                   <button
                     type="button"
                     className="blg-btn-outline"
+                    disabled={uploadingCover}
                     onClick={() => coverInputRef.current?.click()}
                   >
-                    {coverImageUrl ? "Replace" : "Upload"}
+                    {uploadingCover
+                      ? "Uploading..."
+                      : coverImageUrl
+                        ? "Replace"
+                        : "Upload"}
                   </button>
                   {coverImageUrl ? (
                     <button
                       type="button"
                       className="blg-btn-outline danger"
-                      onClick={() => setCoverImageUrl(null)}
+                      disabled={uploadingCover}
+                      onClick={() => {
+                        setCoverImageUrl(null);
+                        setCoverR2Key(null);
+                      }}
                     >
                       Remove
                     </button>
@@ -1058,7 +1089,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
             ) : null}
 
             <span className="blg-hint">
-              1200 x 630 px, JPG or PNG, under 1 MB
+              1200 x 630 px, JPG, PNG, or WebP, under 1 MB
             </span>
           </div>
 
@@ -1118,7 +1149,12 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
                 <button
                   type="button"
                   className="blg-btn-outline"
-                  style={{ height: 30, padding: "0 11px", fontSize: 11.5, marginBottom: 12 }}
+                  style={{
+                    height: 30,
+                    padding: "0 11px",
+                    fontSize: 11.5,
+                    marginBottom: 12,
+                  }}
                   onClick={() => setTagInputOpen(true)}
                 >
                   + Add tag
@@ -1149,6 +1185,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
               <button
                 type="button"
                 className="blg-btn-outline danger"
+                disabled={saving}
                 onClick={() => setDeleteOpen(true)}
               >
                 Delete post
@@ -1161,8 +1198,9 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
       {deleteOpen && existing ? (
         <DeleteModal
           title={existing.title}
+          submitting={saving}
           onCancel={() => setDeleteOpen(false)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => void handleConfirmDelete()}
         />
       ) : null}
     </div>
@@ -1177,8 +1215,7 @@ export function Blogs({ mode = "list" }: BlogsProps) {
   const { postId } = useParams<{ postId?: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { addActivity } = useMembers();
-  const { posts, deletePost } = useBlogs();
+  const { posts, loading, error, deletePost } = useBlogs();
 
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1191,6 +1228,7 @@ export function Blogs({ mode = "list" }: BlogsProps) {
   const [pendingDelete, setPendingDelete] = useState<BlogPostRecord | null>(
     null
   );
+  const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1329,7 +1367,9 @@ export function Blogs({ mode = "list" }: BlogsProps) {
             </svg>
             <span>Blogs</span>
           </button>
-          <div className="blg-card">Blog post not found.</div>
+          <div className="blg-card">
+            {loading ? "Loading blog post..." : "Blog post not found."}
+          </div>
         </div>
       );
     }
@@ -1359,17 +1399,19 @@ export function Blogs({ mode = "list" }: BlogsProps) {
     { key: "Draft", label: `Draft ${counts.Draft}` },
   ];
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
-    deletePost(pendingDelete.id);
-    addActivity({
-      actorName: pendingDelete.title,
-      actorId: pendingDelete.id,
-      actionText: "Blog post deleted by admin",
-      tone: "red",
-    });
-    setPendingDelete(null);
-    setToast("Blog post deleted");
+    setDeleting(true);
+    try {
+      await deletePost(pendingDelete.id);
+      setToast("Blog post deleted");
+      setPendingDelete(null);
+    } catch (err) {
+      setToast(getApiErrorMessage(err, "Failed to delete blog post."));
+      setPendingDelete(null);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -1379,7 +1421,7 @@ export function Blogs({ mode = "list" }: BlogsProps) {
           Articles and success stories shown to members and on the public
           website.
         </p>
-        <span className="blg-sample-tag">Sample data</span>
+        {error ? <span className="blg-error-text">{error}</span> : null}
       </div>
 
       <div className="blg-kpi-grid">
@@ -1598,7 +1640,9 @@ export function Blogs({ mode = "list" }: BlogsProps) {
               ) : (
                 <tr>
                   <td colSpan={7} className="blg-empty-row">
-                    No blog posts match your search or selected filters.
+                    {loading
+                      ? "Loading blog posts..."
+                      : "No blog posts match your search or selected filters."}
                   </td>
                 </tr>
               )}
@@ -1698,8 +1742,23 @@ export function Blogs({ mode = "list" }: BlogsProps) {
       {pendingDelete ? (
         <DeleteModal
           title={pendingDelete.title}
+          submitting={false}
           onCancel={() => setPendingDelete(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void (async () => {
+              try {
+                await deletePost(pendingDelete.id);
+                setToast("Blog post deleted");
+                setPendingDelete(null);
+              } catch (err) {
+                setToast(
+                  err instanceof Error
+                    ? err.message
+                    : "Failed to delete blog post."
+                );
+              }
+            })();
+          }}
         />
       ) : null}
 

@@ -1,6 +1,10 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { useMembers } from "../context/MembersContext";
+import { apiClient, getApiErrorMessage } from "../api/client";
+import {
+  type ReportStatus,
+  useMembers,
+} from "../context/MembersContext";
 import type {
   MemberPhotoItem,
   MemberRecord,
@@ -9,10 +13,8 @@ import type {
   RequestCategory,
   VerificationStatus,
 } from "../types/member";
-import "./MemberDetail.css";
-
+import "../styles/MemberDetail.css";
 type ReportPriority = "High" | "Medium" | "Low";
-type ReportStatus = "In Process" | "Pending" | "Solved" | "Closed";
 type ActivityTone = "orange" | "red" | "yellow" | "green";
 
 interface MemberReportRecord {
@@ -29,6 +31,17 @@ interface MemberActivityItem {
   title: string;
   timestamp: string;
   tone: ActivityTone;
+}
+
+interface MemberSubscriptionRow {
+  id: string;
+  plan: PlanType;
+  amount: string;
+  method: string;
+  upiReference: string;
+  started: string;
+  ends: string;
+  status: string;
 }
 
 type MainTabKey =
@@ -69,9 +82,8 @@ const REQUEST_SUBTABS: ReadonlyArray<{
 
 const REPORT_STATUS_OPTIONS: readonly ReportStatus[] = [
   "In Process",
-  "Pending",
   "Solved",
-  "Closed",
+  "Escalated",
 ];
 
 const ROWS_PER_PAGE = 6;
@@ -328,18 +340,19 @@ function getPriorityBadgeClass(priority: ReportPriority): string {
 function getReportStatusBadgeClass(status: ReportStatus): string {
   if (status === "Solved") return "md-badge md-badge-green";
   if (status === "In Process") return "md-badge md-badge-amber";
-  if (status === "Closed") return "md-badge md-badge-silver";
-  return "md-badge md-badge-gray";
+  return "md-badge md-badge-red";
 }
 
-function formatNowLabel(): string {
-  const now = new Date();
-  const time = now.toLocaleTimeString("en-IN", {
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  });
-  return `Today, ${time}`;
+function safeJsonObject(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== "string" || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }
 
 function buildPagination(
@@ -358,102 +371,24 @@ function buildPagination(
   return [1, "...", current - 1, current, current + 1, "...", total];
 }
 
-function buildDefaultReports(): MemberReportRecord[] {
-  return [
-    {
-      id: "rep-1",
-      ticket: "2568",
-      issue: "Fake or Misleading Profile",
-      description:
-        "I found the profile called Pooja Bhosale, ID - MS160926 is a fake profile please take necessary action against it.",
-      priority: "High",
-      status: "In Process",
-    },
-    {
-      id: "rep-2",
-      ticket: "2569",
-      issue: "Fake or Misleading Profile",
-      description:
-        "I found the profile called Pooja Bhosale, ID - MS160926 is a fake profile please take necessary action against it.",
-      priority: "Medium",
-      status: "Solved",
-    },
-    {
-      id: "rep-3",
-      ticket: "2570",
-      issue: "Incorrect Contact Information",
-      description:
-        "The contact number listed on the profile appears unreachable when attempting to connect via family.",
-      priority: "Low",
-      status: "Solved",
-    },
-  ];
-}
-
-function buildInitialActivity(member: MemberRecord): MemberActivityItem[] {
-  const items: MemberActivityItem[] = [];
-  const firstSent = member.requests.find((req) => req.category === "Sent");
-  const firstAccepted = member.requests.find(
-    (req) => req.category === "Accepted"
-  );
-
-  if (firstSent) {
-    items.push({
-      id: "act-sent",
-      title: `Sent request to ${firstSent.name}`,
-      timestamp: firstSent.dateLabel,
-      tone: "orange",
-    });
-  }
-
-  if (member.verificationStatus === "Verified") {
-    items.push({
-      id: "act-ver",
-      title: "ID verification approved by admin",
-      timestamp: member.joined,
-      tone: "red",
-    });
-  }
-
-  if (member.plan !== "Free") {
-    items.push({
-      id: "act-plan",
-      title: `Upgraded to ${member.plan}`,
-      timestamp: member.subscriptions[0]?.started ?? member.joined,
-      tone: "yellow",
-    });
-  }
-
-  if (firstAccepted) {
-    items.push({
-      id: "act-acc",
-      title: `${firstAccepted.name} accepted request`,
-      timestamp: firstAccepted.dateLabel,
-      tone: "green",
-    });
-  }
-
-  items.push({
-    id: "act-joined",
-    title: "Joined Maratha Saathi",
-    timestamp: member.joined,
-    tone: "green",
-  });
-
-  return items;
-}
-
 interface MemberDetailViewProps {
   member: MemberRecord;
   allMembers: MemberRecord[];
+  onRefreshMembers: () => Promise<void>;
 }
 
-function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
+function MemberDetailView({
+  member,
+  allMembers,
+  onRefreshMembers,
+}: MemberDetailViewProps) {
   const navigate = useNavigate();
   const {
     toggleMemberSuspension,
     togglePhotoVisibility,
     updateMemberProfile,
+    updateReportStatus,
+    activities,
   } = useMembers();
 
   const [activeTab, setActiveTab] = useState<MainTabKey>("personal");
@@ -461,13 +396,14 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
   const [requestPage, setRequestPage] = useState(1);
   const [reportPage, setReportPage] = useState(1);
 
-  // Local mock state until backend endpoints for reports/activity are connected
-  const [reports, setReports] = useState<MemberReportRecord[]>(() =>
-    buildDefaultReports()
+  const [detailMember, setDetailMember] = useState<Record<string, unknown> | null>(
+    null
   );
-  const [activityLog, setActivityLog] = useState<MemberActivityItem[]>(() =>
-    buildInitialActivity(member)
+  const [photos, setPhotos] = useState<MemberPhotoItem[]>(member.photos ?? []);
+  const [subscriptions, setSubscriptions] = useState<MemberSubscriptionRow[]>(
+    member.subscriptions ?? []
   );
+  const [reports, setReports] = useState<MemberReportRecord[]>([]);
 
   const [selectedReport, setSelectedReport] =
     useState<MemberReportRecord | null>(null);
@@ -492,7 +428,85 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
     about: member.about,
   });
 
+  const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<{
+        member?: Record<string, unknown>;
+        media?: Array<Record<string, unknown>>;
+        subscriptions?: Array<Record<string, unknown>>;
+        payments?: Array<Record<string, unknown>>;
+        reports?: Array<Record<string, unknown>>;
+      }>(`/admin/members/${member.id}`)
+      .then((res) => {
+        if (!active) return;
+        if (res.data.member) setDetailMember(res.data.member);
+
+        const mediaRows = (res.data.media ?? [])
+          .filter((m) => m.kind === "photo")
+          .map((m, idx) => ({
+            id: String(m.id ?? `${member.id}-ph-${idx}`),
+            label: `Photo ${idx + 1}`,
+            url: `/api/media/object/${String(m.id ?? "")}`,
+            visible: m.is_visible === 1 || m.is_visible === true,
+          }));
+        setPhotos(mediaRows);
+
+        const paymentsBySub = new Map<string, Record<string, unknown>>();
+        for (const p of res.data.payments ?? []) {
+          if (p.subscription_id) {
+            paymentsBySub.set(String(p.subscription_id), p);
+          }
+        }
+
+        const subRows: MemberSubscriptionRow[] = (
+          res.data.subscriptions ?? []
+        ).map((s) => {
+          const subId = String(s.id ?? "");
+          const pay = paymentsBySub.get(subId);
+          const paise = Number(pay?.amount_paise ?? 0) || 0;
+          return {
+            id: subId,
+            plan: s.plan === "Gold" ? "Gold" : "Silver",
+            amount: paise > 0 ? `₹${Math.round(paise / 100)}` : "--",
+            method: pay?.gateway_ref ? "Gateway" : "UPI",
+            upiReference: String(pay?.gateway_ref ?? subId),
+            started: String(s.started_at ?? "").slice(0, 10),
+            ends: String(s.expires_at ?? "").slice(0, 10),
+            status: String(s.status ?? "Active"),
+          };
+        });
+        setSubscriptions(subRows);
+
+        const repRows: MemberReportRecord[] = (res.data.reports ?? []).map(
+          (r) => {
+            const prio = String(r.priority ?? "Medium");
+            const st = String(r.status ?? "In Process");
+            return {
+              id: String(r.id ?? ""),
+              ticket: String(r.ticket ?? ""),
+              issue: String(r.issue ?? ""),
+              description: String(r.description ?? ""),
+              priority:
+                prio === "High" || prio === "Low" ? prio : "Medium",
+              status:
+                st === "Solved" || st === "Escalated" ? st : "In Process",
+            };
+          }
+        );
+        setReports(repRows);
+      })
+      .catch(() => {
+        // Keep context fallback values if detail fetch fails
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [member.id]);
 
   useEffect(() => {
     if (!toast) return;
@@ -500,10 +514,47 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const addressObj = useMemo(
+    () => safeJsonObject(detailMember?.address_json),
+    [detailMember]
+  );
+  const familyObj = useMemo(
+    () => safeJsonObject(detailMember?.family_json),
+    [detailMember]
+  );
+  const prefsObj = useMemo(
+    () => safeJsonObject(detailMember?.preferences_json),
+    [detailMember]
+  );
+
+  const memberActivities = useMemo<MemberActivityItem[]>(() => {
+    const matched = activities.filter(
+      (a) => a.actorId === member.id || a.targetId === member.id
+    );
+    if (matched.length > 0) {
+      return matched.map((a) => ({
+        id: a.id,
+        title: `${a.actorName} ${a.actionText}${
+          a.targetName ? ` ${a.targetName}` : ""
+        }`,
+        timestamp: a.timestamp,
+        tone: a.tone,
+      }));
+    }
+    return [
+      {
+        id: "joined",
+        title: "Joined Maratha Saathi",
+        timestamp: member.joined,
+        tone: "green",
+      },
+    ];
+  }, [activities, member.id, member.joined]);
+
   const verificationBadge = getVerificationBadge(member.verificationStatus);
 
   const filteredRequests = useMemo(
-    () => member.requests.filter((req) => req.category === requestTab),
+    () => (member.requests ?? []).filter((req) => req.category === requestTab),
     [member.requests, requestTab]
   );
 
@@ -525,25 +576,19 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
     return reports.slice(start, start + ROWS_PER_PAGE);
   }, [reports, reportPage]);
 
-  const pushActivity = (title: string, tone: ActivityTone) => {
-    setActivityLog((prev) => [
-      { id: `act-${Date.now()}`, title, timestamp: formatNowLabel(), tone },
-      ...prev,
-    ]);
-  };
-
-  const handleTogglePhoto = (photo: MemberPhotoItem) => {
+  const handleTogglePhoto = async (photo: MemberPhotoItem) => {
     const nextVisible = !photo.visible;
-    togglePhotoVisibility(member.id, photo.id);
-    pushActivity(
-      nextVisible
-        ? `${photo.label} visibility turned on by admin`
-        : `${photo.label} visibility restricted by admin`,
-      nextVisible ? "green" : "orange"
-    );
-    setToast(
-      nextVisible ? "Photo visibility turned on" : "Photo visibility restricted"
-    );
+    try {
+      await togglePhotoVisibility(member.id, photo.id);
+      setPhotos((prev) =>
+        prev.map((p) => (p.id === photo.id ? { ...p, visible: nextVisible } : p))
+      );
+      setToast(
+        nextVisible ? "Photo visibility turned on" : "Photo visibility restricted"
+      );
+    } catch (err) {
+      setToast(getApiErrorMessage(err, "Failed to update photo visibility."));
+    }
   };
 
   const handleOpenReport = (report: MemberReportRecord) => {
@@ -551,47 +596,72 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
     setDraftReportStatus(report.status);
   };
 
-  const handleSaveReportStatus = () => {
+  const handleSaveReportStatus = async () => {
     if (!selectedReport) return;
-    setReports((prev) =>
-      prev.map((rep) =>
-        rep.id === selectedReport.id
-          ? { ...rep, status: draftReportStatus }
-          : rep
-      )
-    );
-    pushActivity(
-      `Ticket #${selectedReport.ticket} updated to ${draftReportStatus}`,
-      draftReportStatus === "Solved" ? "green" : "yellow"
-    );
-    setSelectedReport(null);
-    setToast(`Ticket #${selectedReport.ticket} saved as ${draftReportStatus}`);
+    setSubmitting(true);
+    try {
+      await updateReportStatus(selectedReport.id, draftReportStatus);
+      setReports((prev) =>
+        prev.map((rep) =>
+          rep.id === selectedReport.id
+            ? { ...rep, status: draftReportStatus }
+            : rep
+        )
+      );
+      setSelectedReport(null);
+      setToast(
+        `Ticket #${selectedReport.ticket} saved as ${draftReportStatus}`
+      );
+    } catch (err) {
+      setToast(getApiErrorMessage(err, "Failed to update report status."));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleSendMessage = () => {
+  const handleSendMessage = async () => {
     if (!messageText.trim()) return;
-    pushActivity(`Admin sent message to ${member.name}`, "orange");
-    setMessageText("");
-    setMessageModalOpen(false);
-    setToast(`Message sent to ${member.name}`);
+    setSubmitting(true);
+    try {
+      await apiClient.post("/admin/notifications", {
+        title: `Message from Admin`,
+        message: messageText.trim(),
+        type: "Broadcast",
+        channels: ["In-app list"],
+        audience: { scope: "Individual", memberId: member.id },
+        targetScreen: "Profile",
+        status: "Sent",
+        scheduleMode: "Send now",
+        scheduledFor: null,
+      });
+      setMessageText("");
+      setMessageModalOpen(false);
+      setToast(`Message sent to ${member.name}`);
+    } catch (err) {
+      setToast(getApiErrorMessage(err, "Failed to send message."));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleConfirmSuspend = () => {
+  const handleConfirmSuspend = async () => {
     const isSuspending = member.accountStatus === "Active";
-    toggleMemberSuspension(member.id);
-    pushActivity(
-      isSuspending
-        ? `Account suspended by admin${suspendReason.trim() ? `: ${suspendReason.trim()}` : ""}`
-        : "Account reactivated by admin",
-      isSuspending ? "red" : "green"
-    );
-    setSuspendReason("");
-    setSuspendModalOpen(false);
-    setToast(
-      isSuspending
-        ? `${member.name} has been suspended`
-        : `${member.name} has been reactivated`
-    );
+    setSubmitting(true);
+    try {
+      await toggleMemberSuspension(member.id);
+      await onRefreshMembers();
+      setSuspendReason("");
+      setSuspendModalOpen(false);
+      setToast(
+        isSuspending
+          ? `${member.name} has been suspended`
+          : `${member.name} has been reactivated`
+      );
+    } catch (err) {
+      setToast(getApiErrorMessage(err, "Failed to update account status."));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleOpenEdit = () => {
@@ -608,21 +678,29 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
     setEditModalOpen(true);
   };
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
     const parsedAge = Number.parseInt(editForm.age, 10);
-    updateMemberProfile(member.id, {
-      name: editForm.name.trim() || member.name,
-      age: Number.isFinite(parsedAge) && parsedAge > 0 ? parsedAge : member.age,
-      city: editForm.city.trim() || member.city,
-      mobile: editForm.mobile.trim(),
-      email: editForm.email.trim(),
-      education: editForm.education.trim(),
-      profession: editForm.profession.trim(),
-      about: editForm.about.trim(),
-    });
-    pushActivity("Profile details updated by admin", "yellow");
-    setEditModalOpen(false);
-    setToast("Member profile updated");
+    setSubmitting(true);
+    try {
+      await updateMemberProfile(member.id, {
+        name: editForm.name.trim() || member.name,
+        age:
+          Number.isFinite(parsedAge) && parsedAge > 0 ? parsedAge : member.age,
+        city: editForm.city.trim() || member.city,
+        mobile: editForm.mobile.trim(),
+        email: editForm.email.trim(),
+        education: editForm.education.trim(),
+        profession: editForm.profession.trim(),
+        about: editForm.about.trim(),
+      });
+      await onRefreshMembers();
+      setEditModalOpen(false);
+      setToast("Member profile updated");
+    } catch (err) {
+      setToast(getApiErrorMessage(err, "Failed to update member profile."));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleViewRequestProfile = (req: MemberRequestItem) => {
@@ -701,9 +779,10 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
             <button
               type="button"
               className="md-btn md-btn-primary"
+              disabled={submitting}
               onClick={handleSaveReportStatus}
             >
-              Save
+              {submitting ? "Saving..." : "Save"}
             </button>
           </div>
         </div>
@@ -712,6 +791,21 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
       </div>
     );
   }
+
+  const dobVal = String(detailMember?.dob ?? member.personal.dob ?? "");
+  const maritalVal = String(
+    detailMember?.marital_status ?? member.personal.maritalStatus ?? ""
+  );
+  const heightVal = detailMember?.height_cm
+    ? `${detailMember.height_cm} cm`
+    : member.personal.height;
+  const dietVal = String(detailMember?.diet ?? member.personal.diet ?? "");
+  const incomeVal = String(
+    detailMember?.income_range ?? member.educationProfession.annualIncome ?? ""
+  );
+  const managedByVal = String(
+    detailMember?.family_relation ?? member.managedBy ?? "Self"
+  );
 
   return (
     <div className="md-wrap">
@@ -739,9 +833,10 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
           <div className="md-header-info">
             <h2 className="md-name">{member.name}</h2>
             <p className="md-meta">
-              {member.id} &bull; {member.age} &bull; {member.city} &bull;{" "}
-              {member.educationProfession.profession} &bull; Managed by{" "}
-              {member.managedBy}
+              {member.id} &bull; {member.age || "--"} &bull;{" "}
+              {member.city || "--"} &bull;{" "}
+              {member.educationProfession.profession || "--"} &bull; Managed by{" "}
+              {managedByVal}
             </p>
             <div className="md-badges">
               <span className={verificationBadge.className}>
@@ -830,7 +925,7 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                 <InfoItem
                   icon={ICONS.calendar}
                   label="Date of Birth"
-                  value={member.personal.dob}
+                  value={dobVal}
                 />
                 <InfoItem
                   icon={ICONS.clock}
@@ -858,7 +953,7 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                 <InfoItem
                   icon={ICONS.heart}
                   label="Marital Status"
-                  value={member.personal.maritalStatus}
+                  value={maritalVal}
                 />
               </div>
 
@@ -876,7 +971,7 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                 <InfoItem
                   icon={ICONS.ruler}
                   label="Height"
-                  value={member.personal.height}
+                  value={heightVal}
                 />
                 <InfoItem
                   icon={ICONS.scale}
@@ -899,7 +994,7 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                 <InfoItem
                   icon={ICONS.utensils}
                   label="Diet"
-                  value={member.personal.diet}
+                  value={dietVal}
                 />
                 <InfoItem
                   icon={ICONS.glasses}
@@ -920,34 +1015,40 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <InfoItem
                 icon={ICONS.globe}
                 label="Country"
-                value={member.address.country}
+                value={String(addressObj.country ?? member.address.country ?? "")}
               />
               <InfoItem
                 icon={ICONS.globe}
                 label="State"
-                value={member.address.state}
+                value={String(addressObj.state ?? member.address.state ?? "")}
               />
               <InfoItem
                 icon={ICONS.building}
                 label="City"
-                value={member.address.city}
+                value={String(addressObj.city ?? member.city ?? "")}
               />
               <InfoItem
                 icon={ICONS.landmark}
                 label="Landmark"
-                value={member.address.landmark}
+                value={String(
+                  addressObj.landmark ?? member.address.landmark ?? ""
+                )}
               />
             </div>
             <div className="md-col">
               <InfoItem
                 icon={ICONS.home}
                 label="House/Flat no"
-                value={member.address.houseFlatNo}
+                value={String(
+                  addressObj.houseFlatNo ?? member.address.houseFlatNo ?? ""
+                )}
               />
               <InfoItem
                 icon={ICONS.map}
                 label="PINCODE"
-                value={member.address.pincode}
+                value={String(
+                  addressObj.pincode ?? member.address.pincode ?? ""
+                )}
               />
             </div>
           </div>
@@ -962,51 +1063,63 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <InfoItem
                 icon={ICONS.user}
                 label="Father's Name"
-                value={member.family.fatherName}
+                value={String(
+                  familyObj.fatherName ?? member.family.fatherName ?? ""
+                )}
               />
               <InfoItem
                 icon={ICONS.user}
                 label="Mother's Name"
-                value={member.family.motherName}
+                value={String(
+                  familyObj.motherName ?? member.family.motherName ?? ""
+                )}
               />
               <InfoItem
                 icon={ICONS.phone}
                 label="Father's/Mother's Mobile No."
-                value={member.family.parentMobile}
+                value={String(
+                  familyObj.parentMobile ?? member.family.parentMobile ?? ""
+                )}
               />
             </div>
             <div className="md-col">
               <InfoItem
                 icon={ICONS.users}
                 label="Brother"
-                value={member.family.brothers}
+                value={String(familyObj.brothers ?? member.family.brothers ?? "")}
               />
               <InfoItem
                 icon={ICONS.users}
                 label="Sister"
-                value={member.family.sisters}
+                value={String(familyObj.sisters ?? member.family.sisters ?? "")}
               />
               <InfoItem
                 icon={ICONS.pin}
                 label="Family Native Region"
-                value={member.family.nativeRegion}
+                value={String(
+                  familyObj.nativeRegion ?? member.family.nativeRegion ?? ""
+                )}
               />
             </div>
             <div className="md-col">
               <InfoItem
                 icon={ICONS.pin}
                 label="Family Native Village/Town"
-                value={member.family.nativeVillage}
+                value={String(
+                  familyObj.nativeVillage ?? member.family.nativeVillage ?? ""
+                )}
               />
               <InfoItem
                 icon={ICONS.rupee}
                 label="Family Wealth"
-                value={member.family.wealth}
+                value={String(familyObj.wealth ?? member.family.wealth ?? "")}
               />
               <InfoItem
                 icon={ICONS.network}
                 label="Family Relatives"
-                value={member.family.relatives}
+                value={String(
+                  familyObj.relatives ?? member.family.relatives ?? ""
+                )}
               />
             </div>
           </div>
@@ -1020,12 +1133,20 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
             <InfoItem
               icon={ICONS.gradCap}
               label="Education"
-              value={member.educationProfession.education}
+              value={String(
+                detailMember?.education ??
+                  member.educationProfession.education ??
+                  ""
+              )}
             />
             <InfoItem
               icon={ICONS.briefcase}
               label="Profession"
-              value={member.educationProfession.profession}
+              value={String(
+                detailMember?.profession ??
+                  member.educationProfession.profession ??
+                  ""
+              )}
             />
             <InfoItem
               icon={ICONS.pin}
@@ -1035,7 +1156,7 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
             <InfoItem
               icon={ICONS.rupee}
               label="Annual Income (approx.)"
-              value={member.educationProfession.annualIncome}
+              value={incomeVal}
             />
           </div>
         </div>
@@ -1044,9 +1165,9 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
       {activeTab === "photos" ? (
         <div className="md-card">
           <h3 className="md-section-title">Photos</h3>
-          {member.photos.length > 0 ? (
+          {photos.length > 0 ? (
             <div className="md-photos-grid">
-              {member.photos.map((photo) => (
+              {photos.map((photo) => (
                 <div key={photo.id} className="md-photo-card">
                   <div className="md-photo-frame">
                     {photo.url ? (
@@ -1092,56 +1213,76 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <InfoItem
                 icon={ICONS.user}
                 label="Age"
-                value={member.expectations.age}
+                value={String(prefsObj.age ?? member.expectations.age ?? "")}
               />
               <InfoItem
                 icon={ICONS.ruler}
                 label="Height"
-                value={member.expectations.height}
+                value={String(
+                  prefsObj.height ?? member.expectations.height ?? ""
+                )}
               />
               <InfoItem
                 icon={ICONS.utensils}
                 label="Diet"
-                value={member.expectations.diet}
+                value={String(prefsObj.diet ?? member.expectations.diet ?? "")}
               />
               <InfoItem
                 icon={ICONS.heart}
                 label="Marital Status"
-                value={member.expectations.maritalStatus}
+                value={String(
+                  prefsObj.maritalStatus ??
+                    member.expectations.maritalStatus ??
+                    ""
+                )}
               />
             </div>
             <div className="md-col">
               <InfoItem
                 icon={ICONS.users}
                 label="Caste"
-                value={member.expectations.caste}
+                value={String(prefsObj.caste ?? member.expectations.caste ?? "")}
               />
               <InfoItem
                 icon={ICONS.flame}
                 label="Manglik"
-                value={member.expectations.manglik}
+                value={String(
+                  prefsObj.manglik ?? member.expectations.manglik ?? ""
+                )}
               />
               <InfoItem
                 icon={ICONS.globe}
                 label="Preferred Country"
-                value={member.expectations.preferredCountry}
+                value={String(
+                  prefsObj.preferredCountry ??
+                    member.expectations.preferredCountry ??
+                    ""
+                )}
               />
               <InfoItem
                 icon={ICONS.pin}
                 label="Preferred City"
-                value={member.expectations.preferredCity}
+                value={String(
+                  prefsObj.preferredCity ??
+                    member.expectations.preferredCity ??
+                    ""
+                )}
               />
             </div>
             <div className="md-col">
               <InfoItem
                 icon={ICONS.gradCap}
                 label="Education"
-                value={member.expectations.education}
+                value={String(
+                  prefsObj.education ?? member.expectations.education ?? ""
+                )}
               />
               <InfoItem
                 icon={ICONS.rupee}
                 label="Earning"
-                value={member.expectations.earning}
+                value={String(
+                  prefsObj.earning ?? member.expectations.earning ?? ""
+                )}
               />
             </div>
           </div>
@@ -1157,15 +1298,15 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                   <th>Plan</th>
                   <th>Amount</th>
                   <th>Method</th>
-                  <th>UPI Reference</th>
+                  <th>Reference</th>
                   <th>Started</th>
                   <th>Ends</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
-                {member.subscriptions.length > 0 ? (
-                  member.subscriptions.map((sub) => (
+                {subscriptions.length > 0 ? (
+                  subscriptions.map((sub) => (
                     <tr key={sub.id}>
                       <td>
                         <span className={getPlanBadgeClass(sub.plan)}>
@@ -1208,9 +1349,10 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
           <div className="md-subtabs-row">
             {REQUEST_SUBTABS.map((sub) => {
               const count =
-                member.requestTotals[sub.key] ??
-                member.requests.filter((req) => req.category === sub.key)
-                  .length;
+                member.requestTotals?.[sub.key] ??
+                (member.requests ?? []).filter(
+                  (req) => req.category === sub.key
+                ).length;
               return (
                 <button
                   key={sub.key}
@@ -1442,7 +1584,7 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
         <div className="md-card">
           <h3 className="md-section-title">Recent Activity</h3>
           <div className="md-activity-list">
-            {activityLog.map((item) => (
+            {memberActivities.map((item) => (
               <div key={item.id} className="md-activity-item">
                 <span className={`md-dot md-dot-${item.tone}`} />
                 <div>
@@ -1559,10 +1701,10 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <button
                 type="button"
                 className="md-btn md-btn-primary"
-                disabled={!messageText.trim()}
+                disabled={!messageText.trim() || submitting}
                 onClick={handleSendMessage}
               >
-                Send Message
+                {submitting ? "Sending..." : "Send Message"}
               </button>
             </div>
           </div>
@@ -1620,11 +1762,14 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <button
                 type="button"
                 className="md-btn md-btn-primary"
+                disabled={submitting}
                 onClick={handleConfirmSuspend}
               >
-                {member.accountStatus === "Active"
-                  ? "Confirm Suspend"
-                  : "Activate Account"}
+                {submitting
+                  ? "Updating..."
+                  : member.accountStatus === "Active"
+                    ? "Confirm Suspend"
+                    : "Activate Account"}
               </button>
             </div>
           </div>
@@ -1768,9 +1913,10 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <button
                 type="button"
                 className="md-btn md-btn-primary"
+                disabled={submitting}
                 onClick={handleSaveEdit}
               >
-                Save Changes
+                {submitting ? "Saving..." : "Save Changes"}
               </button>
             </div>
           </div>
@@ -1785,7 +1931,7 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
 export function MemberDetail() {
   const { memberId } = useParams<{ memberId: string }>();
   const navigate = useNavigate();
-  const { members } = useMembers();
+  const { members, refreshAll } = useMembers();
 
   const member = members.find((item) => item.id === memberId);
 
@@ -1812,6 +1958,7 @@ export function MemberDetail() {
       key={member.id}
       member={member}
       allMembers={members}
+      onRefreshMembers={refreshAll}
     />
   );
 }

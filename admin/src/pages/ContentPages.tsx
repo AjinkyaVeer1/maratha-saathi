@@ -198,7 +198,7 @@ function ContentEditor({
   onToast,
 }: ContentEditorProps) {
   const navigate = useNavigate();
-  const { addActivity } = useMembers();
+  const { refreshAll } = useMembers();
   const { pages, createPage, updatePage, deletePage } = useContent();
 
   const editorRef = useRef<HTMLDivElement | null>(null);
@@ -232,6 +232,7 @@ function ContentEditor({
   const [linkBarOpen, setLinkBarOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState("https://");
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   // Sync HTML into contentEditable on mount, mode flip, or version restore
@@ -317,7 +318,10 @@ function ContentEditor({
     );
   };
 
-  const handleSave = (publishNewVersion: boolean, overrideStatus?: ContentStatus) => {
+  const handleSave = async (
+    publishNewVersion: boolean,
+    overrideStatus?: ContentStatus
+  ) => {
     const nextTitle = title.trim();
     const nextSlug = normalizeSlug(slug || slugifyTitle(nextTitle));
     const currentHtml =
@@ -345,11 +349,31 @@ function ContentEditor({
 
     const nextStatus: ContentStatus = overrideStatus ?? status;
     setError(null);
+    setSaving(true);
 
-    if (existing) {
-      const updated = updatePage(
-        existing.id,
-        {
+    try {
+      if (existing) {
+        const updated = await updatePage(
+          existing.id,
+          {
+            title: nextTitle,
+            slug: nextSlug,
+            status: nextStatus,
+            placements,
+            effectiveFrom,
+            askReaccept,
+            contentHtml: cleanHtml,
+          },
+          { publishNewVersion }
+        );
+        await refreshAll();
+        onToast(
+          publishNewVersion
+            ? `Published ${nextTitle} (${updated?.version ?? existing.version})`
+            : `Saved draft for ${nextTitle}`
+        );
+      } else {
+        const created = await createPage({
           title: nextTitle,
           slug: nextSlug,
           status: nextStatus,
@@ -357,66 +381,44 @@ function ContentEditor({
           effectiveFrom,
           askReaccept,
           contentHtml: cleanHtml,
-        },
-        { publishNewVersion }
-      );
-      addActivity({
-        actorName: nextTitle,
-        actorId: existing.id,
-        actionText: publishNewVersion
-          ? `Content published (${updated?.version ?? existing.version})`
-          : "Content draft saved",
-        tone: nextStatus === "Live" ? "green" : "yellow",
-      });
-      onToast(
-        publishNewVersion
-          ? `Published ${nextTitle} (${updated?.version ?? ""})`
-          : `Saved draft for ${nextTitle}`
-      );
-    } else {
-      const created = createPage({
-        title: nextTitle,
-        slug: nextSlug,
-        status: nextStatus,
-        placements,
-        effectiveFrom,
-        askReaccept,
-        contentHtml: cleanHtml,
-      });
-      addActivity({
-        actorName: created.title,
-        actorId: created.id,
-        actionText:
+        });
+        await refreshAll();
+        onToast(
           nextStatus === "Live"
-            ? `Content page created (${created.version})`
-            : "Content draft created",
-        tone: nextStatus === "Live" ? "green" : "yellow",
-      });
-      onToast(
-        nextStatus === "Live"
-          ? `Published ${created.title}`
-          : `Draft created for ${created.title}`
+            ? `Published ${created.title}`
+            : `Draft created for ${created.title}`
+        );
+      }
+      navigate("/content");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to save content page."
       );
+    } finally {
+      setSaving(false);
     }
-
-    navigate("/content");
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!existing) return;
-    deletePage(existing.id);
-    addActivity({
-      actorName: existing.title,
-      actorId: existing.id,
-      actionText: "Content page deleted by admin",
-      tone: "red",
-    });
-    setDeleteOpen(false);
-    onToast(`${existing.title} deleted`);
-    navigate("/content");
+    setSaving(true);
+    try {
+      await deletePage(existing.id);
+      await refreshAll();
+      setDeleteOpen(false);
+      onToast(`${existing.title} deleted`);
+      navigate("/content");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to delete content page."
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const displayVersion = existing?.version ?? (status === "Live" ? "v1.0" : "v0.1");
+  const displayVersion =
+    existing?.version ?? (status === "Live" ? "v1.0" : "v0.1");
 
   return (
     <div className="cnt-wrap">
@@ -487,6 +489,7 @@ function ContentEditor({
             <button
               type="button"
               className="cnt-btn-outline danger"
+              disabled={saving}
               onClick={() => setDeleteOpen(true)}
             >
               Delete
@@ -498,16 +501,22 @@ function ContentEditor({
               <button
                 type="button"
                 className="cnt-btn-outline"
-                onClick={() => handleSave(false, "Draft")}
+                disabled={saving}
+                onClick={() => {
+                  void handleSave(false, "Draft");
+                }}
               >
                 Save draft
               </button>
               <button
                 type="button"
                 className="cnt-btn-primary"
-                onClick={() => handleSave(true, "Live")}
+                disabled={saving}
+                onClick={() => {
+                  void handleSave(true, "Live");
+                }}
               >
-                Publish new version
+                {saving ? "Saving..." : "Publish new version"}
               </button>
             </>
           ) : null}
@@ -517,7 +526,6 @@ function ContentEditor({
       {error ? <p className="cnt-error-text">{error}</p> : null}
 
       <div className="cnt-editor-grid">
-        {/* Left main editor / reader */}
         <div className="cnt-editor-main">
           <div className="cnt-card">
             <div className="cnt-two-col">
@@ -576,7 +584,11 @@ function ContentEditor({
                 />
               ) : (
                 <div className="cnt-rte-box">
-                  <div className="cnt-rte-toolbar" role="toolbar" aria-label="Text formatting">
+                  <div
+                    className="cnt-rte-toolbar"
+                    role="toolbar"
+                    aria-label="Text formatting"
+                  >
                     <button
                       type="button"
                       className="cnt-rte-btn"
@@ -760,7 +772,6 @@ function ContentEditor({
           </div>
         </div>
 
-        {/* Right sidebar cards */}
         <div className="cnt-editor-side">
           <div className="cnt-card">
             <h3 className="cnt-section-title">Page settings</h3>
@@ -845,7 +856,10 @@ function ContentEditor({
               <>
                 <div className="cnt-version-list">
                   {existing.versions.map((ver, idx) => (
-                    <div key={`${ver.version}-${idx}`} className="cnt-version-row">
+                    <div
+                      key={`${ver.version}-${idx}`}
+                      className="cnt-version-row"
+                    >
                       <span className="cnt-version-meta">
                         <strong>{ver.version}</strong> &bull; {ver.dateLabel}
                       </span>
@@ -893,6 +907,7 @@ function ContentEditor({
               <button
                 type="button"
                 className="cnt-btn-outline danger"
+                disabled={saving}
                 onClick={() => setDeleteOpen(true)}
               >
                 Delete page
@@ -906,7 +921,9 @@ function ContentEditor({
         <DeleteModal
           page={existing}
           onCancel={() => setDeleteOpen(false)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void handleConfirmDelete();
+          }}
         />
       ) : null}
     </div>
@@ -921,12 +938,14 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
   const { pageId } = useParams<{ pageId?: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { addActivity } = useMembers();
-  const { pages, deletePage } = useContent();
+  const { refreshAll } = useMembers();
+  const { pages, loading, error, deletePage } = useContent();
 
   const statusDropdownRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"All" | ContentStatus>("All");
+  const [statusFilter, setStatusFilter] = useState<"All" | ContentStatus>(
+    "All"
+  );
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pendingDelete, setPendingDelete] = useState<ContentPageRecord | null>(
@@ -974,7 +993,8 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
       total: pages.length,
       liveCount: livePages.length,
       draftCount,
-      latestDate: latestLive?.lastUpdatedLabel ?? formatIsoToDisplayDate(getTodayIso()),
+      latestDate:
+        latestLive?.lastUpdatedLabel ?? formatIsoToDisplayDate(getTodayIso()),
       latestSub: latestLive
         ? `${latestLive.title} ${latestLive.version}`
         : "No published page yet",
@@ -1042,7 +1062,9 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
             </svg>
             <span>Content</span>
           </button>
-          <div className="cnt-card">Content page not found.</div>
+          <div className="cnt-card">
+            {loading ? "Loading content page..." : "Content page not found."}
+          </div>
         </div>
       );
     }
@@ -1065,17 +1087,18 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
     filteredPages.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
   const endIndex = Math.min(safePage * PAGE_SIZE, filteredPages.length);
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
-    deletePage(pendingDelete.id);
-    addActivity({
-      actorName: pendingDelete.title,
-      actorId: pendingDelete.id,
-      actionText: "Content page deleted by admin",
-      tone: "red",
-    });
-    setPendingDelete(null);
-    setToast(`${pendingDelete.title} deleted`);
+    try {
+      await deletePage(pendingDelete.id);
+      await refreshAll();
+      setPendingDelete(null);
+      setToast(`${pendingDelete.title} deleted`);
+    } catch (err) {
+      setToast(
+        err instanceof Error ? err.message : "Failed to delete content page."
+      );
+    }
   };
 
   return (
@@ -1085,7 +1108,7 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
           Privacy Policy, Terms of Services and other pages members read inside
           the app.
         </p>
-        <span className="cnt-sample-tag">Sample data</span>
+        {error ? <span className="cnt-error-text">{error}</span> : null}
       </div>
 
       {/* Acceptance % uses sample figure until backend tracks policy consent */}
@@ -1235,7 +1258,13 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
               </tr>
             </thead>
             <tbody>
-              {pagedRows.length > 0 ? (
+              {loading && pagedRows.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="cnt-empty-row">
+                    Loading content pages...
+                  </td>
+                </tr>
+              ) : pagedRows.length > 0 ? (
                 pagedRows.map((item) => (
                   <tr key={item.id}>
                     <td>
@@ -1339,7 +1368,10 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
 
             {buildPagination(safePage, totalPages).map((item, idx) =>
               item === "..." ? (
-                <span key={`cnt-gap-${idx}`} style={{ fontSize: 12, color: "#7d736c", padding: "0 4px" }}>
+                <span
+                  key={`cnt-gap-${idx}`}
+                  style={{ fontSize: 12, color: "#7d736c", padding: "0 4px" }}
+                >
                   ...
                 </span>
               ) : (
@@ -1383,7 +1415,9 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
         <DeleteModal
           page={pendingDelete}
           onCancel={() => setPendingDelete(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void handleConfirmDelete();
+          }}
         />
       ) : null}
 

@@ -1,6 +1,17 @@
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { ADMIN_TOKEN_KEY, apiClient, getApiErrorMessage } from "../api/client";
 import logoSvg from "../assets/logo.svg";
+
+interface AdminLoginResponse {
+  token: string;
+  admin: {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+  };
+}
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -28,18 +39,24 @@ export function LoginPage() {
     setSubmitting(true);
 
     try {
-      // TODO: wire to backend once /admin/auth/login is ready:
-      // const { data } = await apiClient.post("/admin/auth/login", {
-      //   email: trimmedEmail,
-      //   password,
-      // });
-      // localStorage.setItem("ms_admin_token", data.token);
+      const { data } = await apiClient.post<AdminLoginResponse>(
+        "/auth/admin/login",
+        {
+          email: trimmedEmail,
+          password,
+        }
+      );
 
-      localStorage.setItem("ms_admin_token", "preview-token");
-      localStorage.setItem("ms_admin_email", trimmedEmail);
+      localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+      localStorage.setItem("ms_admin_email", data.admin.email);
+      localStorage.setItem("ms_admin_name", data.admin.name);
+      localStorage.setItem("ms_admin_role", data.admin.role);
+
       navigate("/dashboard", { replace: true });
-    } catch {
-      setError("Invalid email or password. Please try again.");
+    } catch (err) {
+      setError(
+        getApiErrorMessage(err, "Invalid email or password. Please try again.")
+      );
     } finally {
       setSubmitting(false);
     }

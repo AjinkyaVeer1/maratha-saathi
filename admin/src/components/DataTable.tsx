@@ -53,7 +53,6 @@ export function DataTable<T>({
     typeof page === "number" &&
     typeof pageSize === "number" &&
     typeof totalItems === "number" &&
-    typeof onPageChange === "number" === false &&
     Boolean(onPageChange);
 
   const safeTotal = totalItems ?? 0;

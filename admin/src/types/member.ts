@@ -37,7 +37,7 @@ export interface MemberRequestItem {
 }
 
 export interface MemberRecord {
-  id: string; // e.g. MS160926
+  id: string;
   name: string;
   age: number;
   gender: GenderType;

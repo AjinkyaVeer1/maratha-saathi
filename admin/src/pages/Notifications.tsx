@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useMembers } from "../context/MembersContext";
+import { getApiErrorMessage } from "../api/client";
 import {
   type AudienceScope,
   type NotificationChannel,
@@ -141,6 +141,7 @@ function formatScheduleLabel(
     ? new Date(`${date}T00:00:00`).toLocaleDateString("en-IN", {
         day: "numeric",
         month: "short",
+        timeZone: "Asia/Kolkata",
       })
     : "Scheduled";
 
@@ -168,9 +169,7 @@ function buildPagination(
   if (total <= 6) {
     return Array.from({ length: total }, (_, idx) => idx + 1);
   }
-  if (current <= 3) {
-    return [1, 2, 3, 4, "...", total];
-  }
+  if (current <= 3) return [1, 2, 3, 4, "...", total];
   if (current >= total - 2) {
     return [1, "...", total - 3, total - 2, total - 1, total];
   }
@@ -251,11 +250,17 @@ function FilterDropdown({
 
 interface DeleteModalProps {
   title: string;
+  submitting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
-function DeleteModal({ title, onCancel, onConfirm }: DeleteModalProps) {
+function DeleteModal({
+  title,
+  submitting,
+  onCancel,
+  onConfirm,
+}: DeleteModalProps) {
   return (
     <div className="ntf-modal-backdrop" onClick={onCancel}>
       <div className="ntf-modal" onClick={(e) => e.stopPropagation()}>
@@ -268,6 +273,7 @@ function DeleteModal({ title, onCancel, onConfirm }: DeleteModalProps) {
           <button
             type="button"
             className="ntf-btn-outline"
+            disabled={submitting}
             onClick={onCancel}
           >
             Cancel
@@ -275,9 +281,10 @@ function DeleteModal({ title, onCancel, onConfirm }: DeleteModalProps) {
           <button
             type="button"
             className="ntf-btn-danger-solid"
+            disabled={submitting}
             onClick={onConfirm}
           >
-            Delete notification
+            {submitting ? "Deleting..." : "Delete notification"}
           </button>
         </div>
       </div>
@@ -297,13 +304,10 @@ function NotificationEditor({
   onToast,
 }: NotificationEditorProps) {
   const navigate = useNavigate();
-  const { addActivity } = useMembers();
   const { createNotification, updateNotification, deleteNotification } =
     useNotifications();
 
-  const [readOnly, setReadOnly] = useState(
-    existing ? initialReadOnly : false
-  );
+  const [readOnly, setReadOnly] = useState(existing ? initialReadOnly : false);
   const [title, setTitle] = useState(existing?.title ?? "");
   const [message, setMessage] = useState(existing?.message ?? "");
   const [type, setType] = useState<NotificationType>(
@@ -332,7 +336,7 @@ function NotificationEditor({
     existing?.scheduleMode ?? "Schedule"
   );
   const [scheduleDate, setScheduleDate] = useState(
-    existing?.scheduleDate ?? "2026-12-27"
+    existing?.scheduleDate ?? "2026-12-31"
   );
   const [scheduleTime, setScheduleTime] = useState(
     existing?.scheduleTime ?? "18:00"
@@ -341,6 +345,7 @@ function NotificationEditor({
     existing?.repeatFrequency ?? "Weekly"
   );
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const estimatedAudience = useMemo(
@@ -418,7 +423,7 @@ function NotificationEditor({
     };
   };
 
-  const handleSave = (asDraft: boolean) => {
+  const handleSave = async (asDraft: boolean) => {
     if (!title.trim()) {
       setError("Please enter a notification title.");
       return;
@@ -451,45 +456,40 @@ function NotificationEditor({
 
     const payload = buildPayload(nextStatus);
 
-    if (existing) {
-      updateNotification(existing.id, payload);
-      addActivity({
-        actorName: payload.title,
-        actorId: existing.id,
-        actionText: `Notification updated (${nextStatus})`,
-        tone: nextStatus === "Sent" || nextStatus === "Live" ? "green" : "yellow",
-      });
-      onToast(asDraft ? "Draft saved" : "Notification changes saved");
-    } else {
-      const created = createNotification(payload);
-      addActivity({
-        actorName: payload.title,
-        actorId: created.id,
-        actionText: asDraft
-          ? "Notification draft created"
-          : `Notification created (${nextStatus})`,
-        tone: nextStatus === "Sent" || nextStatus === "Live" ? "green" : "orange",
-      });
-      onToast(
-        asDraft ? "Draft created" : `Notification saved as ${nextStatus}`
-      );
+    setSaving(true);
+    setError(null);
+    try {
+      if (existing) {
+        await updateNotification(existing.id, payload);
+        onToast(asDraft ? "Draft saved" : "Notification changes saved");
+      } else {
+        await createNotification(payload);
+        onToast(
+          asDraft ? "Draft created" : `Notification saved as ${nextStatus}`
+        );
+      }
+      navigate("/notifications");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to save notification."));
+    } finally {
+      setSaving(false);
     }
-
-    navigate("/notifications");
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!existing) return;
-    deleteNotification(existing.id);
-    addActivity({
-      actorName: existing.title,
-      actorId: existing.id,
-      actionText: "Notification deleted by admin",
-      tone: "red",
-    });
-    setDeleteOpen(false);
-    onToast("Notification deleted");
-    navigate("/notifications");
+    setSaving(true);
+    try {
+      await deleteNotification(existing.id);
+      setDeleteOpen(false);
+      onToast("Notification deleted");
+      navigate("/notifications");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to delete notification."));
+      setDeleteOpen(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const displayStatus: NotificationStatus =
@@ -566,6 +566,7 @@ function NotificationEditor({
             <button
               type="button"
               className="ntf-btn-outline danger"
+              disabled={saving}
               onClick={() => setDeleteOpen(true)}
             >
               Delete
@@ -577,16 +578,22 @@ function NotificationEditor({
               <button
                 type="button"
                 className="ntf-btn-outline"
-                onClick={() => handleSave(true)}
+                disabled={saving}
+                onClick={() => void handleSave(true)}
               >
                 Save draft
               </button>
               <button
                 type="button"
                 className="ntf-btn-primary"
-                onClick={() => handleSave(false)}
+                disabled={saving}
+                onClick={() => void handleSave(false)}
               >
-                {existing ? "Save changes" : "Save notification"}
+                {saving
+                  ? "Saving..."
+                  : existing
+                    ? "Save changes"
+                    : "Save notification"}
               </button>
             </>
           ) : null}
@@ -596,7 +603,6 @@ function NotificationEditor({
       {error ? <p className="ntf-error-text">{error}</p> : null}
 
       <div className="ntf-editor-grid">
-        {/* Left column */}
         <div className="ntf-editor-main">
           <div className="ntf-card">
             <h3 className="ntf-section-title">Message</h3>
@@ -910,7 +916,6 @@ function NotificationEditor({
           ) : null}
         </div>
 
-        {/* Right column */}
         <div className="ntf-editor-side">
           <div className="ntf-card">
             <h3 className="ntf-section-title">Preview</h3>
@@ -958,7 +963,7 @@ function NotificationEditor({
               <div className="ntf-detail-row">
                 <span className="ntf-detail-label">Created by</span>
                 <span className="ntf-detail-value">
-                  {existing?.createdBy ?? "Tanmay Kalbhor"}
+                  {existing?.createdBy ?? "Admin"}
                 </span>
               </div>
               <div className="ntf-detail-row">
@@ -996,6 +1001,7 @@ function NotificationEditor({
               <button
                 type="button"
                 className="ntf-btn-outline danger"
+                disabled={saving}
                 onClick={() => setDeleteOpen(true)}
               >
                 Delete notification
@@ -1008,8 +1014,9 @@ function NotificationEditor({
       {deleteOpen && existing ? (
         <DeleteModal
           title={existing.title}
+          submitting={saving}
           onCancel={() => setDeleteOpen(false)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => void handleConfirmDelete()}
         />
       ) : null}
     </div>
@@ -1024,8 +1031,8 @@ export function Notifications({ mode = "list" }: NotificationsProps) {
   const { notificationId } = useParams<{ notificationId?: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { addActivity } = useMembers();
-  const { notifications, deleteNotification } = useNotifications();
+  const { notifications, loading, error, deleteNotification } =
+    useNotifications();
 
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1038,6 +1045,7 @@ export function Notifications({ mode = "list" }: NotificationsProps) {
   const [pageSize, setPageSize] = useState(8);
   const [pendingDelete, setPendingDelete] =
     useState<NotificationRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1146,7 +1154,14 @@ export function Notifications({ mode = "list" }: NotificationsProps) {
       }
       return true;
     });
-  }, [notifications, activeTab, typeFilter, channelFilter, rangeFilter, searchQuery]);
+  }, [
+    notifications,
+    activeTab,
+    typeFilter,
+    channelFilter,
+    rangeFilter,
+    searchQuery,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -1194,7 +1209,9 @@ export function Notifications({ mode = "list" }: NotificationsProps) {
             </svg>
             <span>Notifications</span>
           </button>
-          <div className="ntf-card">Notification not found.</div>
+          <div className="ntf-card">
+            {loading ? "Loading notification..." : "Notification not found."}
+          </div>
         </div>
       );
     }
@@ -1225,17 +1242,19 @@ export function Notifications({ mode = "list" }: NotificationsProps) {
     { key: "Automatic", label: `Automatic ${counts.Automatic}` },
   ];
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
-    deleteNotification(pendingDelete.id);
-    addActivity({
-      actorName: pendingDelete.title,
-      actorId: pendingDelete.id,
-      actionText: "Notification deleted by admin",
-      tone: "red",
-    });
-    setPendingDelete(null);
-    setToast("Notification deleted");
+    setDeleting(true);
+    try {
+      await deleteNotification(pendingDelete.id);
+      setToast("Notification deleted");
+      setPendingDelete(null);
+    } catch (err) {
+      setToast(getApiErrorMessage(err, "Failed to delete notification."));
+      setPendingDelete(null);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -1245,10 +1264,9 @@ export function Notifications({ mode = "list" }: NotificationsProps) {
           Broadcasts and automatic messages sent to members by push, in-app, and
           SMS.
         </p>
-        <span className="ntf-sample-tag">Sample data</span>
+        {error ? <span className="ntf-error-text">{error}</span> : null}
       </div>
 
-      {/* Live aggregates from sample data; swap with backend stats once wired */}
       <div className="ntf-kpi-grid">
         <div className="ntf-kpi-card">
           <span className="ntf-kpi-label">Sent campaigns</span>
@@ -1506,7 +1524,9 @@ export function Notifications({ mode = "list" }: NotificationsProps) {
               ) : (
                 <tr>
                   <td colSpan={9} className="ntf-empty-row">
-                    No notifications match your search or selected filters.
+                    {loading
+                      ? "Loading notifications..."
+                      : "No notifications match your search or selected filters."}
                   </td>
                 </tr>
               )}
@@ -1606,8 +1626,23 @@ export function Notifications({ mode = "list" }: NotificationsProps) {
       {pendingDelete ? (
         <DeleteModal
           title={pendingDelete.title}
+          submitting={false}
           onCancel={() => setPendingDelete(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void (async () => {
+              try {
+                await deleteNotification(pendingDelete.id);
+                setToast("Notification deleted");
+                setPendingDelete(null);
+              } catch (err) {
+                setToast(
+                  err instanceof Error
+                    ? err.message
+                    : "Failed to delete notification."
+                );
+              }
+            })();
+          }}
         />
       ) : null}
 

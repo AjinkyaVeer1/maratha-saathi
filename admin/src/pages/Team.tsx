@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { getApiErrorMessage } from "../api/client";
 import {
   type PermissionLevel,
   type TeamMemberRecord,
@@ -156,11 +157,13 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
   const [name, setName] = useState(existingMember?.name ?? "");
   const [mobile, setMobile] = useState(existingMember?.mobile ?? "");
   const [email, setEmail] = useState(existingMember?.email ?? "");
+  const [password, setPassword] = useState("");
   const [role, setRole] = useState<TeamRole | "">(existingMember?.role ?? "");
   const [permissions, setPermissions] = useState<TeamPermissions>(
     existingMember ? { ...existingMember.permissions } : { ...EMPTY_PERMISSIONS }
   );
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const handleRoleChange = (nextRole: string) => {
     const typedRole = nextRole as TeamRole | "";
@@ -179,7 +182,7 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
     setError(null);
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const trimmedName = name.trim();
@@ -202,6 +205,10 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
       setError("Please select a role before saving.");
       return;
     }
+    if (!isEditing && password.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
 
     const duplicate = teamMembers.some(
       (item) =>
@@ -213,41 +220,56 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
       return;
     }
 
-    if (existingMember) {
-      updateTeamMember(existingMember.id, {
-        name: trimmedName,
-        mobile: digitsMobile.slice(-10),
-        email: trimmedEmail,
-        role,
-        permissions,
-      });
-      onComplete(`Updated ${trimmedName}'s role and access`);
-    } else {
-      addTeamMember({
-        name: trimmedName,
-        mobile: digitsMobile.slice(-10),
-        email: trimmedEmail,
-        role,
-        permissions,
-      });
-      onComplete(`Invitation sent to ${trimmedName}`);
+    setSaving(true);
+    try {
+      if (existingMember) {
+        await updateTeamMember(existingMember.id, {
+          name: trimmedName,
+          mobile: digitsMobile.slice(-10),
+          email: trimmedEmail,
+          role,
+          permissions,
+        });
+        onComplete(`Updated ${trimmedName}'s role and access`);
+      } else {
+        await addTeamMember({
+          name: trimmedName,
+          mobile: digitsMobile.slice(-10),
+          email: trimmedEmail,
+          password,
+          role,
+          permissions,
+        });
+        onComplete(`Added ${trimmedName} to the team`);
+      }
+      navigate("/teams");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to save team member."));
+    } finally {
+      setSaving(false);
     }
-
-    navigate("/teams");
   };
 
-  const handleToggleStatus = () => {
+  const handleToggleStatus = async () => {
     if (!existingMember || existingMember.role === "Super Admin") return;
-    const nextStatus = toggleTeamMemberStatus(existingMember.id);
-    if (nextStatus) {
-      onComplete(`${existingMember.name} marked ${nextStatus}`);
-      navigate("/teams");
+    setSaving(true);
+    try {
+      const nextStatus = await toggleTeamMemberStatus(existingMember.id);
+      if (nextStatus) {
+        onComplete(`${existingMember.name} marked ${nextStatus}`);
+        navigate("/teams");
+      }
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to update team status."));
+    } finally {
+      setSaving(false);
     }
   };
 
   const nameId = `${idPrefix}-name`;
   const mobileId = `${idPrefix}-mobile`;
   const emailId = `${idPrefix}-email`;
+  const passwordId = `${idPrefix}-password`;
   const roleId = `${idPrefix}-role`;
 
   return (
@@ -383,6 +405,25 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
               </span>
             </div>
           </div>
+
+          {!isEditing ? (
+            <div className="tm-field">
+              <label htmlFor={passwordId} className="tm-label">
+                Initial Password<span className="tm-required">*</span>
+              </label>
+              <input
+                id={passwordId}
+                type="password"
+                className="tm-input"
+                placeholder="Min 8 characters"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setError(null);
+                }}
+              />
+            </div>
+          ) : null}
         </div>
 
         <div className="tm-perm-grid">
@@ -429,8 +470,12 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
             >
               Cancel
             </button>
-            <button type="submit" className="tm-btn-invite">
-              {isEditing ? "Save Changes" : "Invite"}
+            <button
+              type="submit"
+              className="tm-btn-invite"
+              disabled={saving}
+            >
+              {saving ? "Saving..." : isEditing ? "Save Changes" : "Invite"}
             </button>
           </div>
 
@@ -440,7 +485,7 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
               className={`tm-btn-status-toggle ${
                 existingMember.status === "Active" ? "deactivate" : "activate"
               }`}
-              disabled={existingMember.role === "Super Admin"}
+              disabled={saving || existingMember.role === "Super Admin"}
               title={
                 existingMember.role === "Super Admin"
                   ? "Super Admin cannot be deactivated"
@@ -466,7 +511,7 @@ interface TeamProps {
 export function Team({ mode = "list" }: TeamProps) {
   const { teamId } = useParams<{ teamId?: string }>();
   const navigate = useNavigate();
-  const { teamMembers } = useMembers();
+  const { teamMembers, loading } = useMembers();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -534,7 +579,9 @@ export function Team({ mode = "list" }: TeamProps) {
             </svg>
             <span>Team</span>
           </button>
-          <div className="tm-card">Team member not found.</div>
+          <div className="tm-card">
+            {loading ? "Loading team member..." : "Team member not found."}
+          </div>
           {toast ? <div className="tm-toast">{toast}</div> : null}
         </div>
       );
@@ -621,7 +668,13 @@ export function Team({ mode = "list" }: TeamProps) {
               </tr>
             </thead>
             <tbody>
-              {pagedMembers.length > 0 ? (
+              {loading && pagedMembers.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="tm-empty-row">
+                    Loading team members...
+                  </td>
+                </tr>
+              ) : pagedMembers.length > 0 ? (
                 pagedMembers.map((member, idx) => {
                   const accessBadges = getAccessBadges(member);
                   const serialNo = (safePage - 1) * PAGE_SIZE + idx + 1;

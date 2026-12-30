@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { getApiErrorMessage } from "../api/client";
 import {
   computePlanPreview,
   type CouponDiscountType,
@@ -14,7 +15,6 @@ import {
   PLAN_PRICES,
   useCoupons,
 } from "../context/CouponsContext";
-import { useMembers } from "../context/MembersContext";
 import "../styles/coupons.css";
 
 type StatusTabKey = "All" | CouponStatus;
@@ -71,11 +71,17 @@ function buildPagination(
 
 interface DeleteModalProps {
   code: string;
+  submitting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
-function DeleteModal({ code, onCancel, onConfirm }: DeleteModalProps) {
+function DeleteModal({
+  code,
+  submitting,
+  onCancel,
+  onConfirm,
+}: DeleteModalProps) {
   return (
     <div className="cpn-modal-backdrop" onClick={onCancel}>
       <div className="cpn-modal" onClick={(e) => e.stopPropagation()}>
@@ -88,6 +94,7 @@ function DeleteModal({ code, onCancel, onConfirm }: DeleteModalProps) {
           <button
             type="button"
             className="cpn-btn-outline"
+            disabled={submitting}
             onClick={onCancel}
           >
             Cancel
@@ -95,9 +102,10 @@ function DeleteModal({ code, onCancel, onConfirm }: DeleteModalProps) {
           <button
             type="button"
             className="cpn-btn-danger-solid"
+            disabled={submitting}
             onClick={onConfirm}
           >
-            Delete coupon
+            {submitting ? "Deleting..." : "Delete coupon"}
           </button>
         </div>
       </div>
@@ -117,13 +125,16 @@ function CouponEditor({
   onToast,
 }: CouponEditorProps) {
   const navigate = useNavigate();
-  const { addActivity } = useMembers();
-  const { coupons, createCoupon, updateCoupon, toggleCouponStatus, deleteCoupon } =
-    useCoupons();
+  const {
+    coupons,
+    fetchCouponDetail,
+    createCoupon,
+    updateCoupon,
+    toggleCouponStatus,
+    deleteCoupon,
+  } = useCoupons();
 
-  const [readOnly, setReadOnly] = useState(
-    existing ? initialReadOnly : false
-  );
+  const [readOnly, setReadOnly] = useState(existing ? initialReadOnly : false);
   const [code, setCode] = useState(existing?.code ?? "");
   const [description, setDescription] = useState(existing?.description ?? "");
   const [messageToMember, setMessageToMember] = useState(
@@ -161,7 +172,14 @@ function CouponEditor({
   );
   const [combinable, setCombinable] = useState(existing?.combinable ?? false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+
+  useEffect(() => {
+    if (existing?.id) {
+      void fetchCouponDetail(existing.id);
+    }
+  }, [existing?.id, fetchCouponDetail]);
 
   const numericDiscount = Number(discountValue) || 0;
   const numericMax = maxDiscount.trim() ? Number(maxDiscount) : null;
@@ -203,7 +221,7 @@ function CouponEditor({
     return "Active";
   };
 
-  const handleSave = (asDraft: boolean) => {
+  const handleSave = async (asDraft: boolean) => {
     const cleanCode = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (!/^[A-Z0-9]{3,20}$/.test(cleanCode)) {
       setError("Coupon code must be 3–20 letters or numbers only.");
@@ -265,7 +283,13 @@ function CouponEditor({
       Number.parseInt(usesPerMember || "1", 10) || 1
     );
 
-    const nextStatus = asDraft ? "Draft" : existing ? existing.status : deriveStatus(false);
+    const nextStatus = asDraft
+      ? "Draft"
+      : existing
+        ? existing.status === "Draft"
+          ? deriveStatus(false)
+          : existing.status
+        : deriveStatus(false);
 
     const payload = {
       code: cleanCode,
@@ -284,70 +308,66 @@ function CouponEditor({
       endDate,
       eligibility,
       combinable,
-      status: asDraft ? "Draft" : existing ? (existing.status === "Draft" ? deriveStatus(false) : nextStatus) : deriveStatus(false),
+      status: nextStatus,
     };
 
-    if (existing) {
-      updateCoupon(existing.id, payload);
-      addActivity({
-        actorName: payload.code,
-        actorId: existing.id,
-        actionText: `Coupon updated (${payload.status})`,
-        tone: payload.status === "Active" ? "green" : "yellow",
-      });
-      onToast(asDraft ? "Coupon saved as draft" : "Coupon changes saved");
-    } else {
-      const created = createCoupon(payload);
-      addActivity({
-        actorName: created.code,
-        actorId: created.id,
-        actionText: `Coupon created (${created.status})`,
-        tone: created.status === "Active" ? "green" : "orange",
-      });
-      onToast(
-        created.status === "Draft"
-          ? `Draft coupon ${created.code} created`
-          : `Coupon ${created.code} saved as ${created.status}`
-      );
+    setSaving(true);
+    setError(null);
+    try {
+      if (existing) {
+        await updateCoupon(existing.id, payload);
+        onToast(asDraft ? "Coupon saved as draft" : "Coupon changes saved");
+      } else {
+        const created = await createCoupon(payload);
+        onToast(
+          created.status === "Draft"
+            ? `Draft coupon ${created.code} created`
+            : `Coupon ${created.code} saved as ${created.status}`
+        );
+      }
+      navigate("/coupons");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to save coupon."));
+    } finally {
+      setSaving(false);
     }
-
-    navigate("/coupons");
   };
 
-  const handleToggleActive = () => {
+  const handleToggleActive = async () => {
     if (!existing) return;
     const nextStatus: CouponStatus =
       existing.status === "Active" ? "Draft" : "Active";
-    toggleCouponStatus(existing.id, nextStatus);
-    addActivity({
-      actorName: existing.code,
-      actorId: existing.id,
-      actionText:
+    setSaving(true);
+    setError(null);
+    try {
+      await toggleCouponStatus(existing.id, nextStatus);
+      onToast(
         nextStatus === "Active"
-          ? "Coupon activated by admin"
-          : "Coupon deactivated by admin",
-      tone: nextStatus === "Active" ? "green" : "orange",
-    });
-    onToast(
-      nextStatus === "Active"
-        ? `${existing.code} is now Active`
-        : `${existing.code} deactivated (moved to Draft)`
-    );
-    navigate("/coupons");
+          ? `${existing.code} is now Active`
+          : `${existing.code} deactivated (moved to Draft)`
+      );
+      navigate("/coupons");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to update coupon status."));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!existing) return;
-    deleteCoupon(existing.id);
-    addActivity({
-      actorName: existing.code,
-      actorId: existing.id,
-      actionText: "Coupon deleted by admin",
-      tone: "red",
-    });
-    setDeleteOpen(false);
-    onToast(`Coupon ${existing.code} deleted`);
-    navigate("/coupons");
+    setSaving(true);
+    try {
+      await deleteCoupon(existing.id);
+      setDeleteOpen(false);
+      onToast(`Coupon ${existing.code} deleted`);
+      navigate("/coupons");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Failed to delete coupon."));
+      setDeleteOpen(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const displayStatus: CouponStatus = existing?.status ?? deriveStatus(false);
@@ -409,6 +429,7 @@ function CouponEditor({
             <button
               type="button"
               className="cpn-btn-outline danger"
+              disabled={saving}
               onClick={() => setDeleteOpen(true)}
             >
               Delete
@@ -419,7 +440,8 @@ function CouponEditor({
             <button
               type="button"
               className="cpn-btn-outline"
-              onClick={handleToggleActive}
+              disabled={saving}
+              onClick={() => void handleToggleActive()}
             >
               {existing.status === "Active" ? "Deactivate" : "Activate"}
             </button>
@@ -427,7 +449,8 @@ function CouponEditor({
             <button
               type="button"
               className="cpn-btn-outline"
-              onClick={() => handleSave(true)}
+              disabled={saving}
+              onClick={() => void handleSave(true)}
             >
               Save draft
             </button>
@@ -437,9 +460,14 @@ function CouponEditor({
             <button
               type="button"
               className="cpn-btn-primary"
-              onClick={() => handleSave(false)}
+              disabled={saving}
+              onClick={() => void handleSave(false)}
             >
-              {existing ? "Save changes" : "Create coupon"}
+              {saving
+                ? "Saving..."
+                : existing
+                  ? "Save changes"
+                  : "Create coupon"}
             </button>
           ) : null}
         </div>
@@ -448,7 +476,6 @@ function CouponEditor({
       {error ? <p className="cpn-error-text">{error}</p> : null}
 
       <div className="cpn-editor-grid">
-        {/* Left main column */}
         <div className="cpn-editor-main">
           <div className="cpn-card">
             <h3 className="cpn-section-title">Coupon details</h3>
@@ -467,7 +494,9 @@ function CouponEditor({
                   disabled={readOnly}
                   value={code}
                   onChange={(e) => {
-                    setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+                    setCode(
+                      e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "")
+                    );
                     setError(null);
                   }}
                 />
@@ -831,7 +860,6 @@ function CouponEditor({
           ) : null}
         </div>
 
-        {/* Right sidebar */}
         <div className="cpn-editor-side">
           <div className="cpn-card">
             <h3 className="cpn-section-title">Preview in app</h3>
@@ -840,7 +868,9 @@ function CouponEditor({
 
               <div className="cpn-checkout-line">
                 <span>
-                  {featuredPreview ? `${featuredPreview.plan} • 12 months` : "Select plan"}
+                  {featuredPreview
+                    ? `${featuredPreview.plan} • 12 months`
+                    : "Select plan"}
                 </span>
                 <span>
                   {featuredPreview ? formatInr(featuredPreview.price) : "--"}
@@ -859,7 +889,9 @@ function CouponEditor({
               <div className="cpn-checkout-line total">
                 <span>Total</span>
                 <span>
-                  {featuredPreview ? formatInr(featuredPreview.finalPrice) : "--"}
+                  {featuredPreview
+                    ? formatInr(featuredPreview.finalPrice)
+                    : "--"}
                 </span>
               </div>
 
@@ -890,7 +922,11 @@ function CouponEditor({
                 <span className="cpn-detail-value">
                   {formatUsage(
                     existing?.used ?? 0,
-                    existing ? existing.totalUsesLimit : totalUsesLimit ? Number(totalUsesLimit) : null
+                    existing
+                      ? existing.totalUsesLimit
+                      : totalUsesLimit
+                        ? Number(totalUsesLimit)
+                        : null
                   )}
                 </span>
               </div>
@@ -909,7 +945,7 @@ function CouponEditor({
               <div className="cpn-detail-row">
                 <span className="cpn-detail-label">Created by</span>
                 <span className="cpn-detail-value">
-                  {existing?.createdBy ?? "Tanmay K."}
+                  {existing?.createdBy ?? "Admin"}
                 </span>
               </div>
               <div className="cpn-detail-row">
@@ -931,6 +967,7 @@ function CouponEditor({
               <button
                 type="button"
                 className="cpn-btn-outline danger"
+                disabled={saving}
                 onClick={() => setDeleteOpen(true)}
               >
                 Delete coupon
@@ -943,8 +980,9 @@ function CouponEditor({
       {deleteOpen && existing ? (
         <DeleteModal
           code={existing.code}
+          submitting={saving}
           onCancel={() => setDeleteOpen(false)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => void handleConfirmDelete()}
         />
       ) : null}
     </div>
@@ -959,8 +997,7 @@ export function Coupons({ mode = "list" }: CouponsProps) {
   const { couponId } = useParams<{ couponId?: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { addActivity } = useMembers();
-  const { coupons, deleteCoupon } = useCoupons();
+  const { coupons, loading, error, deleteCoupon } = useCoupons();
 
   const planDropdownRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -969,6 +1006,7 @@ export function Coupons({ mode = "list" }: CouponsProps) {
   const [activeTab, setActiveTab] = useState<StatusTabKey>("All");
   const [page, setPage] = useState(1);
   const [pendingDelete, setPendingDelete] = useState<CouponRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1102,7 +1140,9 @@ export function Coupons({ mode = "list" }: CouponsProps) {
             </svg>
             <span>Coupons</span>
           </button>
-          <div className="cpn-card">Coupon not found.</div>
+          <div className="cpn-card">
+            {loading ? "Loading coupon..." : "Coupon not found."}
+          </div>
         </div>
       );
     }
@@ -1133,17 +1173,19 @@ export function Coupons({ mode = "list" }: CouponsProps) {
     { key: "Draft", label: `Draft ${counts.Draft}` },
   ];
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
-    deleteCoupon(pendingDelete.id);
-    addActivity({
-      actorName: pendingDelete.code,
-      actorId: pendingDelete.id,
-      actionText: "Coupon deleted by admin",
-      tone: "red",
-    });
-    setPendingDelete(null);
-    setToast(`Coupon ${pendingDelete.code} deleted`);
+    setDeleting(true);
+    try {
+      await deleteCoupon(pendingDelete.id);
+      setToast(`Coupon ${pendingDelete.code} deleted`);
+      setPendingDelete(null);
+    } catch (err) {
+      setToast(getApiErrorMessage(err, "Failed to delete coupon."));
+      setPendingDelete(null);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -1153,7 +1195,7 @@ export function Coupons({ mode = "list" }: CouponsProps) {
           Discount codes members can apply when they buy Silver or Gold on
           Upgrade Plan.
         </p>
-        <span className="cpn-sample-tag">Sample data</span>
+        {error ? <span className="cpn-error-text">{error}</span> : null}
       </div>
 
       <div className="cpn-kpi-grid">
@@ -1185,7 +1227,7 @@ export function Coupons({ mode = "list" }: CouponsProps) {
           <span className="cpn-kpi-value">
             {formatCompactInr(counts.revenueEarned)}
           </span>
-          <span className="cpn-kpi-sub">From sample redemptions</span>
+          <span className="cpn-kpi-sub">From recorded redemptions</span>
         </div>
       </div>
 
@@ -1408,7 +1450,9 @@ export function Coupons({ mode = "list" }: CouponsProps) {
               ) : (
                 <tr>
                   <td colSpan={8} className="cpn-empty-row">
-                    No coupons match your search or selected filters.
+                    {loading
+                      ? "Loading coupons..."
+                      : "No coupons match your search or selected filters."}
                   </td>
                 </tr>
               )}
@@ -1490,8 +1534,23 @@ export function Coupons({ mode = "list" }: CouponsProps) {
       {pendingDelete ? (
         <DeleteModal
           code={pendingDelete.code}
+          submitting={false}
           onCancel={() => setPendingDelete(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void (async () => {
+              try {
+                await deleteCoupon(pendingDelete.id);
+                setToast(`Coupon ${pendingDelete.code} deleted`);
+                setPendingDelete(null);
+              } catch (err) {
+                setToast(
+                  err instanceof Error
+                    ? err.message
+                    : "Failed to delete coupon."
+                );
+              }
+            })();
+          }}
         />
       ) : null}
 
