@@ -20,6 +20,7 @@ import Svg, {
   Stop,
 } from "react-native-svg";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
 import { useAiMatchStore } from "../../src/store/aiMatchStore";
 import { useOnboardingStore } from "../../src/store/onboardingStore";
 import { AI_QUESTIONS } from "../../src/utils/aiMatcher";
@@ -61,7 +62,11 @@ export default function AiMatchQuestionsScreen() {
   const advancingRef = useRef(false);
 
   const fullName = useOnboardingStore((state) => state.basicInfo.fullName);
-  const userGender = useOnboardingStore((state) => state.basicInfo.gender);
+  const onboardingGender = useOnboardingStore(
+    (state) => state.basicInfo.gender
+  );
+  const { gender: profileGender } = useProfile();
+  const effectiveGender = onboardingGender || profileGender || "";
 
   const savedAnswers = useAiMatchStore((state) => state.answers);
   const setAnswer = useAiMatchStore((state) => state.setAnswer);
@@ -79,10 +84,11 @@ export default function AiMatchQuestionsScreen() {
   }, [fullName]);
 
   const partnerPronoun: "she" | "he" =
-    userGender.trim().toLowerCase() === "female" ? "he" : "she";
+    effectiveGender.trim().toLowerCase() === "female" ? "he" : "she";
 
   const activeQuestion = AI_QUESTIONS[stepIndex] ?? AI_QUESTIONS[0];
   const activePrompt = activeQuestion.prompt(partnerPronoun);
+  const activeChips = activeQuestion.chips(partnerPronoun);
   const previousChoice =
     params.edit === "1" ? savedAnswers[activeQuestion.id] : undefined;
 
@@ -143,7 +149,6 @@ export default function AiMatchQuestionsScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
-      {/* Header */}
       <View style={styles.header}>
         <Pressable
           onPress={handleBack}
@@ -177,20 +182,18 @@ export default function AiMatchQuestionsScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Intro AI Message */}
           <View style={styles.aiRow}>
             <View style={styles.avatarWrap}>
               <AiSparkleAvatar size={34} />
             </View>
             <View style={styles.aiBubble}>
               <Text style={styles.aiBubbleText}>
-                Hi {firstName}! I am your AI matchmaker. Answer six quick
-                questions and I will find profiles that fit you and your family.
+                Hi {firstName}! Answer six quick questions about your preferred
+                partner details and I will rank your best matches.
               </Text>
             </View>
           </View>
 
-          {/* Completed Q&A pairs */}
           {transcript.map((item) => (
             <View key={item.id} style={styles.qaGroup}>
               <View style={styles.aiRow}>
@@ -210,7 +213,6 @@ export default function AiMatchQuestionsScreen() {
             </View>
           ))}
 
-          {/* Current AI Question + Chips */}
           <View style={styles.aiRow}>
             <View style={styles.avatarWrap}>
               <AiSparkleAvatar size={34} />
@@ -221,7 +223,7 @@ export default function AiMatchQuestionsScreen() {
           </View>
 
           <View style={styles.chipsWrap}>
-            {activeQuestion.chips.map((chip) => {
+            {activeChips.map((chip) => {
               const isPrevious = previousChoice === chip;
               return (
                 <Pressable
@@ -240,7 +242,6 @@ export default function AiMatchQuestionsScreen() {
           </View>
         </ScrollView>
 
-        {/* Bottom Input Bar */}
         <View style={styles.composerBar}>
           <View style={styles.composerRow}>
             <TextInput
@@ -284,8 +285,6 @@ export default function AiMatchQuestionsScreen() {
   );
 }
 
-const serifFont = Platform.select({ ios: "Georgia", android: "serif" });
-
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
@@ -314,7 +313,7 @@ const styles = StyleSheet.create({
   },
   headerTextWrap: {
     flex: 1,
-    gap: 2,
+    gap: 1,
   },
   titleRow: {
     flexDirection: "row",
@@ -322,11 +321,10 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   title: {
-    fontSize: 21,
+    fontSize: 26,
     fontWeight: "700",
-    fontFamily: serifFont,
     color: COLORS.textPrimary,
-    letterSpacing: -0.2,
+    letterSpacing: -0.4,
   },
   subtitle: {
     fontSize: 12,
@@ -361,7 +359,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   aiBubbleText: {
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 20,
     color: COLORS.textPrimary,
   },
@@ -378,7 +376,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
   },
   userBubbleText: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "600",
     color: "#FFFFFF",
   },
@@ -389,8 +387,8 @@ const styles = StyleSheet.create({
     paddingLeft: 44,
   },
   chip: {
-    paddingHorizontal: 15,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     borderRadius: RADIUS.full,
     borderWidth: 1,
     borderColor: "#F29D67",
@@ -401,7 +399,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.accent,
   },
   chipText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "600",
     color: "#C44E0E",
   },
@@ -427,7 +425,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.inputBorder,
     backgroundColor: COLORS.surface,
     paddingHorizontal: 18,
-    fontSize: 13.5,
+    fontSize: 14,
     color: COLORS.textPrimary,
   },
   sendBtn: {
@@ -448,12 +446,12 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   privacyText: {
-    fontSize: 11.5,
+    fontSize: 12,
     color: COLORS.textSecondary,
   },
   skipLink: {
-    fontSize: 11.5,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "600",
     color: "#C44E0E",
   },
   pressed: {

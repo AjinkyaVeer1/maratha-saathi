@@ -3,7 +3,7 @@
 export const COLORS = {
   // Brand
   primary: "#5A0F1F", // "Maratha" deep maroon & Gold Plan banner
-  primaryDark: "#3D1C12", // "मराठा" espresso-brown tone
+  primaryDark: "#3D1C12", // "เคฎเคฐเคพเค เคพ" espresso-brown tone
   accent: "#FF6B14", // Saffron orange CTA, active border, icons
   accentDisabled: "#F6C0A0", // Muted peach fill for disabled CTA
   heart: "#FF9452", // Soft orange-peach heart icon
@@ -42,7 +42,7 @@ export const COLORS = {
   gunaText: "#4A2B36",
 
   // Surfaces & neutrals
-  background: "#FAF9F7", // Clean warm off-white canvas // Clean warm off-white canvas
+  background: "#FAF9F7", // Clean warm off-white canvas
   surface: "#FFFFFF",
   textPrimary: "#1F1617",
   textSecondary: "#6B5E5F",
@@ -64,4 +64,35 @@ export const RADIUS = {
   md: 12,
   lg: 16,
   full: 999,
+} as const;
+
+export const FONTS = {
+  poppinsSemiBold: "Poppins_600SemiBold",
+  plexRegular: "IBMPlexSans_400Regular",
+  plexMedium: "IBMPlexSans_500Medium",
+  plexSemiBold: "IBMPlexSans_600SemiBold",
+} as const;
+
+export const TYPOGRAPHY = {
+  h1: { fontFamily: FONTS.poppinsSemiBold, fontSize: 30, lineHeight: 38 },
+  h2: { fontFamily: FONTS.poppinsSemiBold, fontSize: 26, lineHeight: 34 },
+  h3: { fontFamily: FONTS.poppinsSemiBold, fontSize: 22, lineHeight: 30 },
+  h4: { fontFamily: FONTS.poppinsSemiBold, fontSize: 18, lineHeight: 26 },
+  bodyLarge: { fontFamily: FONTS.plexSemiBold, fontSize: 20, lineHeight: 28 },
+  body: { fontFamily: FONTS.plexRegular, fontSize: 16, lineHeight: 24 },
+  bodySmall: { fontFamily: FONTS.plexRegular, fontSize: 14, lineHeight: 20 },
+  appNav: { fontFamily: FONTS.plexMedium, fontSize: 14, lineHeight: 20 },
+  appLargeButton: {
+    fontFamily: FONTS.plexSemiBold,
+    fontSize: 16,
+    lineHeight: 22,
+  },
+  appButton: { fontFamily: FONTS.plexSemiBold, fontSize: 14, lineHeight: 20 },
+  input: { fontFamily: FONTS.plexRegular, fontSize: 16, lineHeight: 22 },
+  tableHeader: { fontFamily: FONTS.plexSemiBold, fontSize: 14, lineHeight: 20 },
+  tableBody: { fontFamily: FONTS.plexRegular, fontSize: 14, lineHeight: 20 },
+  badge: { fontFamily: FONTS.plexMedium, fontSize: 12, lineHeight: 16 },
+  caption: { fontFamily: FONTS.plexRegular, fontSize: 12, lineHeight: 16 },
+  tooltip: { fontFamily: FONTS.plexRegular, fontSize: 12, lineHeight: 16 },
+  alertError: { fontFamily: FONTS.plexMedium, fontSize: 14, lineHeight: 20 },
 } as const;

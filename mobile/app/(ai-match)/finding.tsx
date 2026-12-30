@@ -1,42 +1,32 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Animated,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import Svg, { Circle, Path } from "react-native-svg";
+import Svg, { G, Path } from "react-native-svg";
 import { COLORS, RADIUS, SPACING } from "../../src/constants/theme";
+import { useProfile } from "../../src/context/ProfileContext";
 import { useAiMatchStore } from "../../src/store/aiMatchStore";
 import { useMatchStore } from "../../src/store/matchStore";
 import { useOnboardingStore } from "../../src/store/onboardingStore";
 import { computeAiMatches } from "../../src/utils/aiMatcher";
 
 const CHECKLIST_STEPS = [
-  "Understanding your answers",
-  "Searching Aadhar-verified profiles",
-  "Comparing Guna Milan and family details",
+  "Understanding your preferred details",
+  "Checking education and job location",
+  "Matching community, income, height and diet",
   "Ranking your best matches",
 ] as const;
 
-function VennMatchGraphic() {
+function HeartMatchLogo() {
   return (
-    <Svg width={180} height={120} viewBox="0 0 180 120" fill="none">
-      <Circle cx="66" cy="60" r="44" fill={COLORS.accent} />
-      <Circle cx="114" cy="60" r="44" fill={COLORS.primary} />
-      <Path
-        d="M 90 23.12 A 44 44 0 0 1 90 96.88 A 44 44 0 0 1 90 23.12 Z"
-        fill="#EFC468"
-      />
-      <Path
-        d="M 90 46 Q 91.8 58.2 104 60 Q 91.8 61.8 90 74 Q 88.2 61.8 76 60 Q 88.2 58.2 90 46 Z"
-        fill={COLORS.textPrimary}
-      />
+    <Svg width={116} height={100} viewBox="0 0 120 104" fill="none">
+      <G transform="rotate(-6 60 52)">
+        <Path
+          d="M 60 38 C 66 23, 76 14, 87 17 C 101 20, 107 34, 102 49 C 97 64, 72 78, 60 94 C 48 78, 23 64, 18 49 C 13 34, 19 20, 33 17 C 44 14, 54 23, 60 38 Z"
+          fill={COLORS.heart}
+        />
+      </G>
     </Svg>
   );
 }
@@ -47,24 +37,39 @@ export default function AiMatchFindingScreen() {
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
   const profiles = useMatchStore((state) => state.profiles);
-  const userGender = useOnboardingStore((state) => state.basicInfo.gender);
+  const onboardingGender = useOnboardingStore(
+    (state) => state.basicInfo.gender
+  );
+  const { gender: profileGender } = useProfile();
+  const effectiveGender = onboardingGender || profileGender || "";
+
   const preferences = useAiMatchStore((state) => state.preferences);
   const setResults = useAiMatchStore((state) => state.setResults);
 
   useEffect(() => {
-    const ranked = computeAiMatches(profiles, preferences, userGender);
+    const ranked = computeAiMatches(profiles, preferences, effectiveGender);
     setResults(ranked);
 
     const pulseLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
-          toValue: 1.05,
-          duration: 750,
+          toValue: 1.08,
+          duration: 240,
           useNativeDriver: true,
         }),
         Animated.timing(pulseAnim, {
           toValue: 1,
-          duration: 750,
+          duration: 200,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1.05,
+          duration: 220,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 640,
           useNativeDriver: true,
         }),
       ])
@@ -91,7 +96,7 @@ export default function AiMatchFindingScreen() {
       pulseLoop.stop();
       timers.forEach((id) => clearTimeout(id));
     };
-  }, [profiles, preferences, userGender, setResults, progressAnim, pulseAnim]);
+  }, [profiles, preferences, effectiveGender, setResults, progressAnim, pulseAnim]);
 
   const barWidth = progressAnim.interpolate({
     inputRange: [0, 1],
@@ -114,13 +119,13 @@ export default function AiMatchFindingScreen() {
 
       <View style={styles.centerContent}>
         <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
-          <VennMatchGraphic />
+          <HeartMatchLogo />
         </Animated.View>
 
         <Text style={styles.title}>Finding your matches</Text>
         <Text style={styles.subtitle}>
-          This takes a few seconds. I am looking through verified profiles that
-          fit your answers.
+          This takes a few seconds. I am checking profiles against the details
+          you shared.
         </Text>
 
         <View style={styles.stepsList}>
@@ -173,8 +178,6 @@ export default function AiMatchFindingScreen() {
   );
 }
 
-const serifFont = Platform.select({ ios: "Georgia", android: "serif" });
-
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
@@ -202,16 +205,16 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   title: {
-    fontSize: 27,
+    fontSize: 26,
     fontWeight: "700",
-    fontFamily: serifFont,
     color: COLORS.textPrimary,
+    letterSpacing: -0.4,
     textAlign: "center",
     marginTop: 8,
   },
   subtitle: {
-    fontSize: 13.5,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 19,
     color: COLORS.textSecondary,
     textAlign: "center",
     maxWidth: 300,
@@ -261,8 +264,8 @@ const styles = StyleSheet.create({
   },
   stepLabel: {
     flex: 1,
-    fontSize: 13.5,
-    lineHeight: 19,
+    fontSize: 14,
+    lineHeight: 20,
     color: COLORS.placeholder,
   },
   stepLabelDone: {
@@ -271,7 +274,7 @@ const styles = StyleSheet.create({
   },
   stepLabelActive: {
     color: COLORS.textPrimary,
-    fontWeight: "700",
+    fontWeight: "600",
   },
   bottomSection: {
     paddingHorizontal: SPACING.md,
@@ -291,7 +294,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
   },
   privacyNote: {
-    fontSize: 11.5,
+    fontSize: 12,
     color: COLORS.textSecondary,
     textAlign: "center",
   },

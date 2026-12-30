@@ -7,7 +7,7 @@ import {
 } from "react-native";
 import { router } from "expo-router";
 import Svg, { Circle, Path } from "react-native-svg";
-import { COLORS, RADIUS } from "../../constants/theme";
+import { COLORS, RADIUS, TYPOGRAPHY } from "../../constants/theme";
 
 interface AiMatchFabProps {
   style?: StyleProp<ViewStyle>;
@@ -33,7 +33,6 @@ export function AiMatchFab({ style, onPress }: AiMatchFabProps) {
       return;
     }
     router.push("/(ai-match)/questions");
-
   };
 
   return (
@@ -68,10 +67,9 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   label: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "700",
     color: "#FFFFFF",
-    letterSpacing: 0.1,
   },
   pressed: {
     opacity: 0.88,

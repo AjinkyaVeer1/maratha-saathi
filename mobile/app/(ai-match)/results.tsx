@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import {
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -258,10 +257,6 @@ export default function AiMatchResultsScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.estimateNote}>
-          Guna Milan scores are estimated until Kundali details are connected.
-        </Text>
-
         <View style={styles.cardsList}>
           {visibleResults.map((item) => (
             <AiMatchResultItem
@@ -309,8 +304,6 @@ export default function AiMatchResultsScreen() {
   );
 }
 
-const serifFont = Platform.select({ ios: "Georgia", android: "serif" });
-
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
@@ -336,7 +329,7 @@ const styles = StyleSheet.create({
   },
   headerTextWrap: {
     flex: 1,
-    gap: 2,
+    gap: 1,
   },
   titleRow: {
     flexDirection: "row",
@@ -344,11 +337,10 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   title: {
-    fontSize: 22,
+    fontSize: 26,
     fontWeight: "700",
-    fontFamily: serifFont,
     color: COLORS.textPrimary,
-    letterSpacing: -0.2,
+    letterSpacing: -0.4,
   },
   subtitle: {
     fontSize: 12,
@@ -358,11 +350,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     paddingBottom: SPACING.xl,
     gap: 12,
-  },
-  estimateNote: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    paddingHorizontal: 2,
   },
   cardsList: {
     gap: 20,
@@ -417,7 +404,7 @@ const styles = StyleSheet.create({
   },
   tagText: {
     fontSize: 11,
-    fontWeight: "700",
+    fontWeight: "600",
   },
   tagTextGold: {
     color: "#8B5E12",
@@ -442,8 +429,8 @@ const styles = StyleSheet.create({
   },
   reasonText: {
     flex: 1,
-    fontSize: 12,
-    lineHeight: 17.5,
+    fontSize: 13,
+    lineHeight: 19,
     color: "#4A3A30",
   },
   cardActions: {
@@ -455,14 +442,14 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: RADIUS.sm,
     borderWidth: 1,
-    borderColor: "#8C827D",
+    borderColor: COLORS.border,
     backgroundColor: COLORS.surface,
     alignItems: "center",
     justifyContent: "center",
   },
   outlineBtnText: {
     fontSize: 13,
-    fontWeight: "700",
+    fontWeight: "600",
     color: COLORS.textPrimary,
   },
   solidBtn: {
@@ -480,7 +467,7 @@ const styles = StyleSheet.create({
   },
   solidBtnText: {
     fontSize: 13,
-    fontWeight: "700",
+    fontWeight: "600",
     color: "#FFFFFF",
   },
   footerToggleRow: {
@@ -491,12 +478,12 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   footerCountText: {
-    fontSize: 12.5,
+    fontSize: 12,
     color: COLORS.textSecondary,
   },
   footerToggleLink: {
-    fontSize: 12.5,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "600",
     color: "#C44E0E",
   },
   pressed: {
