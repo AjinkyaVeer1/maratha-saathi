@@ -73,6 +73,17 @@ export default function RequestsScreen() {
     });
   };
 
+  const handleOpenAccepted = (item: ConnectionRequest) => {
+    if (item.conversationId) {
+      router.push({
+        pathname: "/chat/[conversationId]",
+        params: { conversationId: item.conversationId },
+      });
+      return;
+    }
+    handleOpenProfile(item);
+  };
+
   const renderAvatar = (item: ConnectionRequest) =>
     item.photoUrl ? (
       <Image source={{ uri: item.photoUrl }} style={styles.avatar} />
@@ -209,14 +220,13 @@ export default function RequestsScreen() {
           ) : null}
 
           {visibleRequests.map((item) => {
-            // 14. Accepted — opens the person's profile (contact details shared automatically in Contacts tab)
             if (activeTab === "accepted") {
               return (
                 <Pressable
                   key={item.id}
-                  onPress={() => handleOpenProfile(item)}
+                  onPress={() => handleOpenAccepted(item)}
                   accessibilityRole="button"
-                  accessibilityLabel={`View ${item.name}'s profile`}
+                  accessibilityLabel={`View ${item.name}'s contact details`}
                   style={({ pressed }) => [
                     styles.acceptedCard,
                     pressed && styles.pressed,
@@ -240,7 +250,6 @@ export default function RequestsScreen() {
               );
             }
 
-            // 14.1 Received, 14.2 Sent, 14.3 Declined
             return (
               <View key={item.id} style={styles.actionCard}>
                 <Pressable

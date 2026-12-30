@@ -4,6 +4,8 @@ export interface PeerContact {
   id: string;
   name: string;
   mobile: string;
+  form_mobile?: string | null;
+  parent_mobile?: string | null;
   email: string | null;
   city: string | null;
   family_relation: string | null;

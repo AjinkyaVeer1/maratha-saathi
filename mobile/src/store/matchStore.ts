@@ -109,6 +109,7 @@ export type RequestStatus = "accepted" | "received" | "sent" | "declined";
 export interface ConnectionRequest {
   id: string;
   profileId: string;
+  conversationId?: string;
   name: string;
   age: number;
   heightLabel: string;
@@ -117,6 +118,8 @@ export interface ConnectionRequest {
   previewMessage: string;
   status: RequestStatus;
   photoUrl?: string;
+  loginMobile?: string;
+  formMobile?: string;
 }
 
 export type NotificationCategory = "matches" | "system";
@@ -284,6 +287,11 @@ function str(raw: unknown): string {
   return typeof raw === "string" ? raw.trim() : "";
 }
 
+function canonicalConversationId(a: string, b: string): string {
+  const [first, second] = a <= b ? [a, b] : [b, a];
+  return `CONV-${first}-${second}`;
+}
+
 export const DEFAULT_AGE_RANGE: [number, number] = [26, 30];
 export const DEFAULT_HEIGHT_RANGE: [number, number] = [65, 70]; // 5.5 to 5.10
 
@@ -378,7 +386,6 @@ function mapBackendProfile(raw: Record<string, unknown>): MatchProfile {
     profileCode: id.replace(/^MS-/i, "").slice(-4),
     postedDate: formatPostedDate(raw.created_at),
     verified: raw.verification_status === "Verified",
-    // Backend /api/matches does not yet return photo_visibility, so default false
     photoLocked: raw.photo_visibility === "premium",
     photoIds,
     primaryPhotoId: photoIds[0] ?? null,
@@ -403,9 +410,20 @@ function mapBackendRequest(
           ? "Awaiting response."
           : "Previously declined.";
 
+  const senderId = str(raw.sender_id);
+  const receiverId = str(raw.receiver_id);
+  const peerId = str(raw.peer_id) || senderId || receiverId;
+  const explicitConvId = str(raw.conversation_id);
+  const conversationId =
+    status === "accepted"
+      ? explicitConvId ||
+        (senderId && receiverId ? canonicalConversationId(senderId, receiverId) : undefined)
+      : undefined;
+
   return {
     id: String(raw.id ?? ""),
-    profileId: String(raw.peer_id ?? raw.sender_id ?? raw.receiver_id ?? ""),
+    profileId: peerId,
+    conversationId,
     name: str(raw.peer_name) || "Member",
     age: typeof raw.peer_age === "number" ? raw.peer_age : 0,
     heightLabel: "",
@@ -413,6 +431,8 @@ function mapBackendRequest(
     education: "",
     previewMessage: str(raw.message) || defaultPreview,
     status,
+    loginMobile: str(raw.peer_login_mobile) || undefined,
+    formMobile: str(raw.peer_form_mobile) || undefined,
   };
 }
 
@@ -440,7 +460,6 @@ function mapBackendNotification(raw: Record<string, unknown>): NotificationItem 
   };
 }
 
-// Kept empty so stray legacy imports stay type-safe without serving mock rows
 export const INITIAL_PROFILES: MatchProfile[] = [];
 
 export const EMPTY_APPLIED_FILTERS: AppliedFilters = {
@@ -489,7 +508,6 @@ export function filterProfiles(
     ) {
       return false;
     }
-    // Skip heightRange when backend list rows do not include height_cm yet
     if (
       filters.heightRange &&
       p.heightInches > 0 &&
@@ -907,12 +925,18 @@ export const useMatchStore = create<MatchState>((set, get) => ({
 
   acceptRequest: (requestId) => {
     const prev = get().requests;
+    const currentUserId = useAuthStore.getState().user?.id ?? "";
     set({
       requests: prev.map((item) =>
         item.id === requestId
           ? {
               ...item,
               status: "accepted",
+              conversationId:
+                item.conversationId ||
+                (currentUserId && item.profileId
+                  ? canonicalConversationId(currentUserId, item.profileId)
+                  : undefined),
               previewMessage: "Contact details shared.",
             }
           : item
@@ -920,13 +944,16 @@ export const useMatchStore = create<MatchState>((set, get) => ({
     });
 
     if (!useAuthStore.getState().token) return;
-    void interestService.respond(requestId, "accept").catch((err) => {
-      set({
-        requests: prev,
-        error:
-          err instanceof Error ? err.message : "Could not accept request.",
+    void interestService
+      .respond(requestId, "accept")
+      .then(() => get().fetchRequests())
+      .catch((err) => {
+        set({
+          requests: prev,
+          error:
+            err instanceof Error ? err.message : "Could not accept request.",
+        });
       });
-    });
   },
 
   declineRequest: (requestId) => {
@@ -969,12 +996,18 @@ export const useMatchStore = create<MatchState>((set, get) => ({
 
   acceptAgainRequest: (requestId) => {
     const prev = get().requests;
+    const currentUserId = useAuthStore.getState().user?.id ?? "";
     set({
       requests: prev.map((item) =>
         item.id === requestId
           ? {
               ...item,
               status: "accepted",
+              conversationId:
+                item.conversationId ||
+                (currentUserId && item.profileId
+                  ? canonicalConversationId(currentUserId, item.profileId)
+                  : undefined),
               previewMessage: "Contact details shared.",
             }
           : item
@@ -982,13 +1015,16 @@ export const useMatchStore = create<MatchState>((set, get) => ({
     });
 
     if (!useAuthStore.getState().token) return;
-    void interestService.respond(requestId, "accept").catch((err) => {
-      set({
-        requests: prev,
-        error:
-          err instanceof Error ? err.message : "Could not accept request.",
+    void interestService
+      .respond(requestId, "accept")
+      .then(() => get().fetchRequests())
+      .catch((err) => {
+        set({
+          requests: prev,
+          error:
+            err instanceof Error ? err.message : "Could not accept request.",
+        });
       });
-    });
   },
 
   markNotificationRead: (notificationId) => {

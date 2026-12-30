@@ -67,13 +67,15 @@ interestsRoutes.get("/", async (c) => {
                   CASE WHEN i.sender_id = ? THEN r.age ELSE s.age END AS peer_age,
                   CASE WHEN i.sender_id = ? THEN r.city ELSE s.city END AS peer_city,
                   CASE WHEN i.sender_id = ? THEN r.verification_status ELSE s.verification_status END AS peer_verified,
-                  CASE WHEN i.sender_id = ? THEN r.id ELSE s.id END AS peer_id
+                  CASE WHEN i.sender_id = ? THEN r.id ELSE s.id END AS peer_id,
+                  CASE WHEN i.sender_id = ? THEN r.mobile ELSE s.mobile END AS peer_login_mobile,
+                  CASE WHEN i.sender_id = ? THEN json_extract(r.family_json, '$.parentMobile') ELSE json_extract(s.family_json, '$.parentMobile') END AS peer_form_mobile
            FROM interests_requests i
            JOIN members s ON s.id = i.sender_id
            JOIN members r ON r.id = i.receiver_id
            WHERE (i.sender_id = ? OR i.receiver_id = ?) AND i.status = 'accepted'
            ORDER BY i.updated_at DESC`;
-    binds = [userId, userId, userId, userId, userId, userId, userId];
+    binds = [userId, userId, userId, userId, userId, userId, userId, userId, userId];
   } else {
     sql = `SELECT i.*, m.name AS peer_name, m.age AS peer_age, m.city AS peer_city,
                   m.verification_status AS peer_verified, m.id AS peer_id
