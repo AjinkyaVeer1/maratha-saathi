@@ -4,8 +4,10 @@ import { z } from "zod";
 import { requireAuth } from "../middlewares/auth";
 import type { AppEnv, AppRole } from "../types/env";
 import {
+  generateDailyMemberId,
   generateOtp6,
   normalizeMobile,
+  nowIstSql,
   safeJsonParse,
   sha256Hex,
 } from "../utils/helpers";
@@ -190,13 +192,31 @@ authRoutes.post("/otp/verify", async (c) => {
   let isNewUser = false;
   if (!member) {
     isNewUser = true;
-    const memberId = `MS-${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 90 + 10)}`;
-    await c.env.DB.prepare(
-      `INSERT INTO members (id, mobile, name, gender, onboarding_completed, last_seen_at)
-       VALUES (?, ?, ?, 'Male', 0, datetime('now'))`
-    )
-      .bind(memberId, mobile, "")
-      .run();
+    const istNow = nowIstSql();
+    let memberId = "";
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const candidate = await generateDailyMemberId(c.env.DB);
+      try {
+        await c.env.DB.prepare(
+          `INSERT INTO members (id, mobile, name, gender, onboarding_completed, created_at, updated_at, last_seen_at)
+           VALUES (?, ?, ?, 'Male', 0, ?, ?, ?)`
+        )
+          .bind(candidate, mobile, "", istNow, istNow, istNow)
+          .run();
+        memberId = candidate;
+        break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes("UNIQUE") || msg.includes("constraint")) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    if (!memberId) {
+      return c.json({ error: "Could not allocate a member ID. Please try again." }, 500);
+    }
 
     member = {
       id: memberId,
@@ -212,8 +232,8 @@ authRoutes.post("/otp/verify", async (c) => {
     if (member.is_deleted === 1 || member.account_status === "Suspended") {
       return c.json({ error: "Account is suspended or deleted. Contact support." }, 403);
     }
-    await c.env.DB.prepare(`UPDATE members SET last_seen_at = datetime('now') WHERE id = ?`)
-      .bind(member.id)
+    await c.env.DB.prepare(`UPDATE members SET last_seen_at = ? WHERE id = ?`)
+      .bind(nowIstSql(), member.id)
       .run();
   }
 

@@ -28,6 +28,61 @@ export function generateOtp6(): string {
   return String(100000 + (buf[0] % 900000));
 }
 
+function getIstDateStamp(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).formatToParts(now);
+
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const year = parts.find((p) => p.type === "year")?.value ?? "1970";
+  return `${day}${month}${year}`;
+}
+
+export function nowIstSql(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")}`;
+}
+
+export async function generateDailyMemberId(
+  db: D1Database,
+  now = new Date()
+): Promise<string> {
+  const prefix = `MS-${getIstDateStamp(now)}`;
+
+  const rows = await db
+    .prepare("SELECT id FROM members WHERE id LIKE ?")
+    .bind(`${prefix}%`)
+    .all<{ id: string }>();
+
+  let maxSerial = 0;
+  for (const row of rows.results ?? []) {
+    const suffix = row.id.slice(prefix.length);
+    if (/^\d+$/.test(suffix)) {
+      const n = Number.parseInt(suffix, 10);
+      if (Number.isSafeInteger(n) && n > maxSerial) {
+        maxSerial = n;
+      }
+    }
+  }
+
+  return `${prefix}${maxSerial + 1}`;
+}
+
 export async function logActivity(
   db: D1Database,
   entry: {
@@ -81,3 +136,4 @@ export async function pushMemberNotification(
     )
     .run();
 }
+
