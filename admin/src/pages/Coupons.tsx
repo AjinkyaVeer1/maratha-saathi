@@ -59,13 +59,9 @@ function buildPagination(
   current: number,
   total: number
 ): Array<number | "..."> {
-  if (total <= 6) {
-    return Array.from({ length: total }, (_, idx) => idx + 1);
-  }
+  if (total <= 6) return Array.from({ length: total }, (_, idx) => idx + 1);
   if (current <= 3) return [1, 2, 3, 4, "...", total];
-  if (current >= total - 2) {
-    return [1, "...", total - 3, total - 2, total - 1, total];
-  }
+  if (current >= total - 2) return [1, "...", total - 3, total - 2, total - 1, total];
   return [1, "...", current - 1, current, current + 1, "...", total];
 }
 
@@ -118,8 +114,13 @@ function CouponEditor({
 }: CouponEditorProps) {
   const navigate = useNavigate();
   const { addActivity } = useMembers();
-  const { coupons, createCoupon, updateCoupon, toggleCouponStatus, deleteCoupon } =
-    useCoupons();
+  const {
+    coupons,
+    createCoupon,
+    updateCoupon,
+    toggleCouponStatus,
+    deleteCoupon,
+  } = useCoupons();
 
   const [readOnly, setReadOnly] = useState(
     existing ? initialReadOnly : false
@@ -161,6 +162,7 @@ function CouponEditor({
   );
   const [combinable, setCombinable] = useState(existing?.combinable ?? false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const numericDiscount = Number(discountValue) || 0;
@@ -203,52 +205,36 @@ function CouponEditor({
     return "Active";
   };
 
-  const handleSave = (asDraft: boolean) => {
+  const handleSave = async (asDraft: boolean) => {
     const cleanCode = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (!/^[A-Z0-9]{3,20}$/.test(cleanCode)) {
-      setError("Coupon code must be 3–20 letters or numbers only.");
-      return;
+      return setError("Coupon code must be 3–20 letters or numbers only.");
     }
-
     const duplicate = coupons.some(
       (item) => item.code === cleanCode && item.id !== existing?.id
     );
-    if (duplicate) {
-      setError(`Coupon code ${cleanCode} already exists.`);
-      return;
-    }
-
-    if (!description.trim()) {
-      setError("Please add an internal description.");
-      return;
-    }
+    if (duplicate) return setError(`Coupon code ${cleanCode} already exists.`);
+    if (!description.trim())
+      return setError("Please add an internal description.");
 
     const parsedDiscount = Number(discountValue);
     if (!Number.isFinite(parsedDiscount) || parsedDiscount <= 0) {
-      setError("Enter a discount value greater than 0.");
-      return;
+      return setError("Enter a discount value greater than 0.");
     }
     if (discountType === "Percentage" && parsedDiscount > 100) {
-      setError("Percentage discount cannot exceed 100%.");
-      return;
+      return setError("Percentage discount cannot exceed 100%.");
     }
-
     if (appliesTo.length === 0) {
-      setError("Select at least one plan (Silver or Gold).");
-      return;
+      return setError("Select at least one plan (Silver or Gold).");
     }
-
     if (startDate && endDate && endDate < startDate) {
-      setError("End date cannot be earlier than start date.");
-      return;
+      return setError("End date cannot be earlier than start date.");
     }
 
     const parsedMax = maxDiscount.trim() ? Number(maxDiscount) : null;
     if (parsedMax !== null && (!Number.isFinite(parsedMax) || parsedMax < 0)) {
-      setError("Maximum discount must be a valid non-negative number.");
-      return;
+      return setError("Maximum discount must be a valid non-negative number.");
     }
-
     const parsedTotalUses = totalUsesLimit.trim()
       ? Number.parseInt(totalUsesLimit, 10)
       : null;
@@ -256,16 +242,14 @@ function CouponEditor({
       parsedTotalUses !== null &&
       (!Number.isFinite(parsedTotalUses) || parsedTotalUses < 1)
     ) {
-      setError("Total uses must be at least 1 (or leave blank for unlimited).");
-      return;
+      return setError(
+        "Total uses must be at least 1 (or leave blank for unlimited)."
+      );
     }
-
     const parsedPerMember = Math.max(
       1,
       Number.parseInt(usesPerMember || "1", 10) || 1
     );
-
-    const nextStatus = asDraft ? "Draft" : existing ? existing.status : deriveStatus(false);
 
     const payload = {
       code: cleanCode,
@@ -284,41 +268,56 @@ function CouponEditor({
       endDate,
       eligibility,
       combinable,
-      status: asDraft ? "Draft" : existing ? (existing.status === "Draft" ? deriveStatus(false) : nextStatus) : deriveStatus(false),
+      status: asDraft
+        ? "Draft"
+        : existing
+          ? existing.status === "Draft"
+            ? deriveStatus(false)
+            : existing.status
+          : deriveStatus(false),
     };
 
-    if (existing) {
-      updateCoupon(existing.id, payload);
-      addActivity({
-        actorName: payload.code,
-        actorId: existing.id,
-        actionText: `Coupon updated (${payload.status})`,
-        tone: payload.status === "Active" ? "green" : "yellow",
-      });
-      onToast(asDraft ? "Coupon saved as draft" : "Coupon changes saved");
-    } else {
-      const created = createCoupon(payload);
-      addActivity({
-        actorName: created.code,
-        actorId: created.id,
-        actionText: `Coupon created (${created.status})`,
-        tone: created.status === "Active" ? "green" : "orange",
-      });
-      onToast(
-        created.status === "Draft"
-          ? `Draft coupon ${created.code} created`
-          : `Coupon ${created.code} saved as ${created.status}`
-      );
+    setSaving(true);
+    setError(null);
+    try {
+      if (existing) {
+        await updateCoupon(existing.id, payload);
+        addActivity({
+          actorName: payload.code,
+          actorId: existing.id,
+          actionText: `Coupon updated (${payload.status})`,
+          tone: payload.status === "Active" ? "green" : "yellow",
+        });
+        onToast(asDraft ? "Coupon saved as draft" : "Coupon changes saved");
+      } else {
+        const created = await createCoupon(payload);
+        if (!created) {
+          setError("Could not save coupon. Please try again.");
+          return;
+        }
+        addActivity({
+          actorName: created.code,
+          actorId: created.id,
+          actionText: `Coupon created (${created.status})`,
+          tone: created.status === "Active" ? "green" : "orange",
+        });
+        onToast(
+          created.status === "Draft"
+            ? `Draft coupon ${created.code} created`
+            : `Coupon ${created.code} saved as ${created.status}`
+        );
+      }
+      navigate("/coupons");
+    } finally {
+      setSaving(false);
     }
-
-    navigate("/coupons");
   };
 
-  const handleToggleActive = () => {
+  const handleToggleActive = async () => {
     if (!existing) return;
     const nextStatus: CouponStatus =
       existing.status === "Active" ? "Draft" : "Active";
-    toggleCouponStatus(existing.id, nextStatus);
+    await toggleCouponStatus(existing.id, nextStatus);
     addActivity({
       actorName: existing.code,
       actorId: existing.id,
@@ -336,9 +335,9 @@ function CouponEditor({
     navigate("/coupons");
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!existing) return;
-    deleteCoupon(existing.id);
+    await deleteCoupon(existing.id);
     addActivity({
       actorName: existing.code,
       actorId: existing.id,
@@ -409,6 +408,7 @@ function CouponEditor({
             <button
               type="button"
               className="cpn-btn-outline danger"
+              disabled={saving}
               onClick={() => setDeleteOpen(true)}
             >
               Delete
@@ -419,7 +419,10 @@ function CouponEditor({
             <button
               type="button"
               className="cpn-btn-outline"
-              onClick={handleToggleActive}
+              disabled={saving}
+              onClick={() => {
+                void handleToggleActive();
+              }}
             >
               {existing.status === "Active" ? "Deactivate" : "Activate"}
             </button>
@@ -427,7 +430,10 @@ function CouponEditor({
             <button
               type="button"
               className="cpn-btn-outline"
-              onClick={() => handleSave(true)}
+              disabled={saving}
+              onClick={() => {
+                void handleSave(true);
+              }}
             >
               Save draft
             </button>
@@ -437,9 +443,16 @@ function CouponEditor({
             <button
               type="button"
               className="cpn-btn-primary"
-              onClick={() => handleSave(false)}
+              disabled={saving}
+              onClick={() => {
+                void handleSave(false);
+              }}
             >
-              {existing ? "Save changes" : "Create coupon"}
+              {saving
+                ? "Saving..."
+                : existing
+                  ? "Save changes"
+                  : "Create coupon"}
             </button>
           ) : null}
         </div>
@@ -448,11 +461,9 @@ function CouponEditor({
       {error ? <p className="cpn-error-text">{error}</p> : null}
 
       <div className="cpn-editor-grid">
-        {/* Left main column */}
         <div className="cpn-editor-main">
           <div className="cpn-card">
             <h3 className="cpn-section-title">Coupon details</h3>
-
             <div className="cpn-two-col">
               <div className="cpn-field">
                 <label htmlFor="cpn-code" className="cpn-label">
@@ -467,7 +478,9 @@ function CouponEditor({
                   disabled={readOnly}
                   value={code}
                   onChange={(e) => {
-                    setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+                    setCode(
+                      e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "")
+                    );
                     setError(null);
                   }}
                 />
@@ -513,7 +526,6 @@ function CouponEditor({
 
           <div className="cpn-card">
             <h3 className="cpn-section-title">Discount</h3>
-
             <div className="cpn-field">
               <div className="cpn-chip-group">
                 {(["Percentage", "Flat"] as const).map((typeOption) => {
@@ -670,7 +682,6 @@ function CouponEditor({
 
           <div className="cpn-card">
             <h3 className="cpn-section-title">Limits and validity</h3>
-
             <div className="cpn-two-col">
               <div className="cpn-field">
                 <label htmlFor="cpn-total-uses" className="cpn-label">
@@ -831,22 +842,21 @@ function CouponEditor({
           ) : null}
         </div>
 
-        {/* Right sidebar */}
         <div className="cpn-editor-side">
           <div className="cpn-card">
             <h3 className="cpn-section-title">Preview in app</h3>
             <div className="cpn-phone-frame">
               <div className="cpn-phone-bar">Complete Payment</div>
-
               <div className="cpn-checkout-line">
                 <span>
-                  {featuredPreview ? `${featuredPreview.plan} • 12 months` : "Select plan"}
+                  {featuredPreview
+                    ? `${featuredPreview.plan} • 12 months`
+                    : "Select plan"}
                 </span>
                 <span>
                   {featuredPreview ? formatInr(featuredPreview.price) : "--"}
                 </span>
               </div>
-
               <div className="cpn-checkout-line discount">
                 <span>{code.trim().toUpperCase() || "CODE"}</span>
                 <span>
@@ -855,14 +865,14 @@ function CouponEditor({
                     : "₹0"}
                 </span>
               </div>
-
               <div className="cpn-checkout-line total">
                 <span>Total</span>
                 <span>
-                  {featuredPreview ? formatInr(featuredPreview.finalPrice) : "--"}
+                  {featuredPreview
+                    ? formatInr(featuredPreview.finalPrice)
+                    : "--"}
                 </span>
               </div>
-
               <div
                 className={`cpn-checkout-msg${
                   featuredPreview && !featuredPreview.eligible ? " warn" : ""
@@ -890,7 +900,11 @@ function CouponEditor({
                 <span className="cpn-detail-value">
                   {formatUsage(
                     existing?.used ?? 0,
-                    existing ? existing.totalUsesLimit : totalUsesLimit ? Number(totalUsesLimit) : null
+                    existing
+                      ? existing.totalUsesLimit
+                      : totalUsesLimit
+                        ? Number(totalUsesLimit)
+                        : null
                   )}
                 </span>
               </div>
@@ -909,7 +923,7 @@ function CouponEditor({
               <div className="cpn-detail-row">
                 <span className="cpn-detail-label">Created by</span>
                 <span className="cpn-detail-value">
-                  {existing?.createdBy ?? "Tanmay K."}
+                  {existing?.createdBy ?? "Admin"}
                 </span>
               </div>
               <div className="cpn-detail-row">
@@ -931,6 +945,7 @@ function CouponEditor({
               <button
                 type="button"
                 className="cpn-btn-outline danger"
+                disabled={saving}
                 onClick={() => setDeleteOpen(true)}
               >
                 Delete coupon
@@ -944,7 +959,9 @@ function CouponEditor({
         <DeleteModal
           code={existing.code}
           onCancel={() => setDeleteOpen(false)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void handleConfirmDelete();
+          }}
         />
       ) : null}
     </div>
@@ -960,7 +977,7 @@ export function Coupons({ mode = "list" }: CouponsProps) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { addActivity } = useMembers();
-  const { coupons, deleteCoupon } = useCoupons();
+  const { coupons, loading, error, deleteCoupon } = useCoupons();
 
   const planDropdownRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1014,13 +1031,10 @@ export function Coupons({ mode = "list" }: CouponsProps) {
       if (item.status === "Active") {
         active += 1;
         if (isExpiringWithin7Days(item.endDate)) expiringSoon += 1;
-      } else if (item.status === "Scheduled") {
-        scheduled += 1;
-      } else if (item.status === "Expired") {
-        expired += 1;
-      } else {
-        draft += 1;
-      }
+      } else if (item.status === "Scheduled") scheduled += 1;
+      else if (item.status === "Expired") expired += 1;
+      else draft += 1;
+
       redemptions30d += item.redemptions30d;
       discountGiven += item.discountGiven;
       revenueEarned += item.revenueEarned;
@@ -1043,9 +1057,8 @@ export function Coupons({ mode = "list" }: CouponsProps) {
     const query = searchQuery.trim().toLowerCase();
     return coupons.filter((item) => {
       if (activeTab !== "All" && item.status !== activeTab) return false;
-      if (planFilter !== "All" && !item.appliesTo.includes(planFilter)) {
+      if (planFilter !== "All" && !item.appliesTo.includes(planFilter))
         return false;
-      }
       if (query) {
         const match =
           item.code.toLowerCase().includes(query) ||
@@ -1102,7 +1115,9 @@ export function Coupons({ mode = "list" }: CouponsProps) {
             </svg>
             <span>Coupons</span>
           </button>
-          <div className="cpn-card">Coupon not found.</div>
+          <div className="cpn-card">
+            {loading ? "Loading coupon..." : "Coupon not found."}
+          </div>
         </div>
       );
     }
@@ -1133,9 +1148,9 @@ export function Coupons({ mode = "list" }: CouponsProps) {
     { key: "Draft", label: `Draft ${counts.Draft}` },
   ];
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
-    deleteCoupon(pendingDelete.id);
+    await deleteCoupon(pendingDelete.id);
     addActivity({
       actorName: pendingDelete.code,
       actorId: pendingDelete.id,
@@ -1153,8 +1168,14 @@ export function Coupons({ mode = "list" }: CouponsProps) {
           Discount codes members can apply when they buy Silver or Gold on
           Upgrade Plan.
         </p>
-        <span className="cpn-sample-tag">Sample data</span>
+        <span className="cpn-sample-tag">Live data</span>
       </div>
+
+      {error ? (
+        <p className="cpn-error-text" role="alert">
+          {error}
+        </p>
+      ) : null}
 
       <div className="cpn-kpi-grid">
         <div className="cpn-kpi-card">
@@ -1185,7 +1206,7 @@ export function Coupons({ mode = "list" }: CouponsProps) {
           <span className="cpn-kpi-value">
             {formatCompactInr(counts.revenueEarned)}
           </span>
-          <span className="cpn-kpi-sub">From sample redemptions</span>
+          <span className="cpn-kpi-sub">From redemptions</span>
         </div>
       </div>
 
@@ -1408,7 +1429,9 @@ export function Coupons({ mode = "list" }: CouponsProps) {
               ) : (
                 <tr>
                   <td colSpan={8} className="cpn-empty-row">
-                    No coupons match your search or selected filters.
+                    {loading
+                      ? "Loading coupons..."
+                      : "No coupons match your search or selected filters."}
                   </td>
                 </tr>
               )}
@@ -1491,7 +1514,9 @@ export function Coupons({ mode = "list" }: CouponsProps) {
         <DeleteModal
           code={pendingDelete.code}
           onCancel={() => setPendingDelete(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void handleConfirmDelete();
+          }}
         />
       ) : null}
 

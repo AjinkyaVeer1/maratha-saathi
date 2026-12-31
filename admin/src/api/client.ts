@@ -1,99 +1,112 @@
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") || "/api";
+import axios from "axios";
 
-export class ApiError extends Error {
-  status: number;
-  data: unknown;
+export const ADMIN_TOKEN_KEY = "ms_admin_token";
 
-  constructor(message: string, status: number, data?: unknown) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.data = data;
-  }
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8787/api";
+
+let onUnauthorized: (() => void) | null = null;
+
+export function configureUnauthorizedHandler(handler: (() => void) | null) {
+  onUnauthorized = handler;
 }
 
-export function getAdminToken(): string | null {
-  return localStorage.getItem("ms_admin_token");
-}
-
-export function setAdminToken(token: string | null): void {
+export function setAdminToken(token: string | null) {
   if (token) {
-    localStorage.setItem("ms_admin_token", token);
+    localStorage.setItem(ADMIN_TOKEN_KEY, token);
   } else {
-    localStorage.removeItem("ms_admin_token");
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
     localStorage.removeItem("ms_admin_user");
+    localStorage.removeItem("ms_admin_email");
+    localStorage.removeItem("ms_admin_name");
+    localStorage.removeItem("ms_admin_role");
   }
 }
 
-interface RequestOptions extends Omit<RequestInit, "body"> {
+export const apiClient = axios.create({
+  baseURL: API_BASE_URL,
+  timeout: 15000,
+  headers: {
+    "Content-Type": "application/json",
+  },
+});
+
+apiClient.interceptors.request.use((config) => {
+  const token = localStorage.getItem(ADMIN_TOKEN_KEY);
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+
+  if (config.data instanceof FormData) {
+    delete config.headers["Content-Type"];
+  }
+
+  return config;
+});
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    const requestUrl = String(error?.config?.url ?? "");
+
+    if (status === 401 && !requestUrl.includes("/auth/admin/login")) {
+      setAdminToken(null);
+      onUnauthorized?.();
+    }
+
+    return Promise.reject(error);
+  }
+);
+
+export interface ApiRequestOptions {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   skipAuth?: boolean;
 }
 
 export async function apiRequest<T>(
   path: string,
-  options: RequestOptions = {}
+  options: ApiRequestOptions = {}
 ): Promise<T> {
-  const { body, skipAuth = false, headers, ...rest } = options;
-  const reqHeaders = new Headers(headers);
+  const { method = "GET", body, skipAuth = false } = options;
+  const headers: Record<string, string> = {};
 
-  if (!skipAuth) {
-    const token = getAdminToken();
-    if (token) reqHeaders.set("Authorization", `Bearer ${token}`);
+  if (skipAuth) {
+    headers.Authorization = "";
   }
 
-  let finalBody: BodyInit | undefined;
-  if (body instanceof FormData) {
-    finalBody = body;
-  } else if (body !== undefined) {
-    reqHeaders.set("Content-Type", "application/json");
-    finalBody = JSON.stringify(body);
-  }
-
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...rest,
-    headers: reqHeaders,
-    body: finalBody,
+  const response = await apiClient.request<T>({
+    url: path,
+    method,
+    data: body,
+    headers,
   });
 
-  if (response.status === 401 && !skipAuth) {
-    setAdminToken(null);
-    if (window.location.pathname !== "/login") {
-      window.location.href = "/login";
-    }
-  }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  const contentType = response.headers.get("content-type") ?? "";
-  const data: unknown = contentType.includes("application/json")
-    ? await response.json().catch(() => null)
-    : await response.text().catch(() => "");
-
-  if (!response.ok) {
-    const msg =
-      typeof data === "object" &&
-      data !== null &&
-      "error" in data &&
-      typeof (data as { error: unknown }).error === "string"
-        ? (data as { error: string }).error
-        : `Request failed (${response.status})`;
-    throw new ApiError(msg, response.status, data);
-  }
-
-  return data as T;
+  return response.data;
 }
 
 export async function fetchMediaBlobUrl(mediaId: string): Promise<string> {
-  const token = getAdminToken();
-  const response = await fetch(`${API_BASE}/media/object/${encodeURIComponent(mediaId)}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-  });
-  if (!response.ok) {
-    throw new ApiError("Failed to load media", response.status);
+  const response = await apiClient.get<Blob>(
+    `/admin/media/${encodeURIComponent(mediaId)}`,
+    { responseType: "blob" }
+  );
+  return URL.createObjectURL(response.data);
+}
+
+export function getApiErrorMessage(
+  error: unknown,
+  fallback = "Something went wrong. Please try again."
+): string {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data as { error?: string } | undefined;
+    if (typeof data?.error === "string" && data.error.trim()) {
+      return data.error;
+    }
+    if (error.message) return error.message;
   }
-  const blob = await response.blob();
-  return URL.createObjectURL(blob);
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
 }

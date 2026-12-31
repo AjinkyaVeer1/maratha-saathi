@@ -1,10 +1,12 @@
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { getApiErrorMessage } from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import logoSvg from "../assets/logo.svg";
-import { adminApi } from "../services/adminApi";
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const { login } = useAuth();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -29,11 +31,11 @@ export function LoginPage() {
     setSubmitting(true);
 
     try {
-      await adminApi.login(trimmedEmail, password);
+      await login(trimmedEmail, password);
       navigate("/dashboard", { replace: true });
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Login failed. Please try again."
+        getApiErrorMessage(err, "Invalid email or password. Please try again.")
       );
     } finally {
       setSubmitting(false);

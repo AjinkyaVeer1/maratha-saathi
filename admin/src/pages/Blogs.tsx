@@ -36,7 +36,7 @@ const ALLOWED_TAGS = new Set([
   "DIV",
 ]);
 
-const MAX_COVER_BYTES = 1024 * 1024; // 1 MB
+const MAX_COVER_BYTES = 1024 * 1024;
 
 function sanitizeBlogHtml(rawHtml: string): string {
   const parser = new DOMParser();
@@ -73,8 +73,7 @@ function sanitizeBlogHtml(rawHtml: string): string {
       const src = (el.getAttribute("src") ?? "").trim();
       if (/^(https?:|\/|data:image\/(png|jpeg|webp);base64,)/i.test(src)) {
         cleanEl.setAttribute("src", src);
-        const alt = el.getAttribute("alt") ?? "";
-        cleanEl.setAttribute("alt", alt);
+        cleanEl.setAttribute("alt", el.getAttribute("alt") ?? "");
       } else {
         return null;
       }
@@ -132,13 +131,9 @@ function buildPagination(
   current: number,
   total: number
 ): Array<number | "..."> {
-  if (total <= 6) {
-    return Array.from({ length: total }, (_, idx) => idx + 1);
-  }
+  if (total <= 6) return Array.from({ length: total }, (_, idx) => idx + 1);
   if (current <= 3) return [1, 2, 3, 4, "...", total];
-  if (current >= total - 2) {
-    return [1, "...", total - 3, total - 2, total - 1, total];
-  }
+  if (current >= total - 2) return [1, "...", total - 3, total - 2, total - 1, total];
   return [1, "...", current - 1, current, current + 1, "...", total];
 }
 
@@ -184,11 +179,7 @@ function FilterDropdown({
           strokeLinejoin="round"
           aria-hidden="true"
         >
-          {isOpen ? (
-            <path d="M18 15l-6-6-6 6" />
-          ) : (
-            <path d="M6 9l6 6 6-6" />
-          )}
+          {isOpen ? <path d="M18 15l-6-6-6 6" /> : <path d="M6 9l6 6 6-6" />}
         </svg>
       </button>
 
@@ -276,7 +267,8 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
   );
   const [summary, setSummary] = useState(existing?.summary ?? "");
   const [contentHtml, setContentHtml] = useState(
-    existing?.contentHtml ?? "<h2>Introduction</h2><p>Write your article here...</p>"
+    existing?.contentHtml ??
+      "<h2>Introduction</h2><p>Write your article here...</p>"
   );
   const [metaTitle, setMetaTitle] = useState(existing?.metaTitle ?? "");
   const [metaTitleManual, setMetaTitleManual] = useState(Boolean(existing));
@@ -300,9 +292,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
     existing?.coverGradient ??
       DEFAULT_COVER_GRADIENTS[posts.length % DEFAULT_COVER_GRADIENTS.length]
   );
-  const [tags, setTags] = useState<string[]>(
-    existing ? [...existing.tags] : []
-  );
+  const [tags, setTags] = useState<string[]>(existing ? [...existing.tags] : []);
   const [tagInputOpen, setTagInputOpen] = useState(false);
   const [newTag, setNewTag] = useState("");
   const [showInHomeFeed, setShowInHomeFeed] = useState(
@@ -312,6 +302,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
   const [inlineTool, setInlineTool] = useState<"link" | "image" | null>(null);
   const [inlineUrl, setInlineUrl] = useState("https://");
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   useEffect(() => {
@@ -330,9 +321,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
     if (readOnly) return;
     editorRef.current?.focus();
     document.execCommand(command, false, value);
-    if (editorRef.current) {
-      setContentHtml(editorRef.current.innerHTML);
-    }
+    if (editorRef.current) setContentHtml(editorRef.current.innerHTML);
   };
 
   const openInlineTool = (tool: "link" | "image") => {
@@ -353,23 +342,17 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
       setError("Enter a valid URL starting with https:// or /.");
       return;
     }
-
     editorRef.current?.focus();
     const selection = window.getSelection();
     if (savedRangeRef.current && selection) {
       selection.removeAllRanges();
       selection.addRange(savedRangeRef.current);
     }
-
-    if (inlineTool === "link") {
-      document.execCommand("createLink", false, trimmed);
-    } else if (inlineTool === "image") {
+    if (inlineTool === "link") document.execCommand("createLink", false, trimmed);
+    else if (inlineTool === "image")
       document.execCommand("insertImage", false, trimmed);
-    }
 
-    if (editorRef.current) {
-      setContentHtml(editorRef.current.innerHTML);
-    }
+    if (editorRef.current) setContentHtml(editorRef.current.innerHTML);
     setInlineTool(null);
     setError(null);
   };
@@ -378,7 +361,6 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
       setError("Cover image must be JPG, PNG, or WebP.");
       return;
@@ -387,7 +369,6 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
       setError("Cover image must be under 1 MB.");
       return;
     }
-
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {
@@ -401,43 +382,31 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
   const handleAddTag = () => {
     const cleaned = newTag.trim().toLowerCase();
     if (!cleaned) return;
-    if (!tags.includes(cleaned)) {
-      setTags((prev) => [...prev, cleaned]);
-    }
+    if (!tags.includes(cleaned)) setTags((prev) => [...prev, cleaned]);
     setNewTag("");
     setTagInputOpen(false);
   };
 
-  const handleSave = (overrideStatus?: BlogStatus) => {
+  const handleSave = async (overrideStatus?: BlogStatus) => {
     const nextTitle = title.trim();
     const nextSlug = normalizeBlogSlug(slug || slugifyBlogTitle(nextTitle));
     const currentHtml =
-      !readOnly && editorRef.current
-        ? editorRef.current.innerHTML
-        : contentHtml;
+      !readOnly && editorRef.current ? editorRef.current.innerHTML : contentHtml;
     const cleanHtml = sanitizeBlogHtml(currentHtml);
     const nextStatus: BlogStatus = overrideStatus ?? status;
 
-    if (!nextTitle) {
-      setError("Please enter a blog post title.");
-      return;
-    }
-    if (!nextSlug) {
-      setError("Please enter a valid URL slug (e.g. /blog/my-post).");
-      return;
-    }
+    if (!nextTitle) return setError("Please enter a blog post title.");
+    if (!nextSlug)
+      return setError("Please enter a valid URL slug (e.g. /blog/my-post).");
 
     const duplicate = posts.some(
       (item) => item.slug === nextSlug && item.id !== existing?.id
     );
-    if (duplicate) {
-      setError(`Another post already uses the slug ${nextSlug}.`);
-      return;
-    }
+    if (duplicate)
+      return setError(`Another post already uses the slug ${nextSlug}.`);
 
     if (nextStatus === "Scheduled" && !publishDate) {
-      setError("Select a publish date for a scheduled post.");
-      return;
+      return setError("Select a publish date for a scheduled post.");
     }
 
     const payload = {
@@ -452,7 +421,8 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
       ),
       metaDescription: (metaDescription.trim() || summary.trim()).slice(0, 160),
       status: nextStatus,
-      publishDate: nextStatus === "Draft" ? publishDate : publishDate || getBlogTodayIso(),
+      publishDate:
+        nextStatus === "Draft" ? publishDate : publishDate || getBlogTodayIso(),
       publishTime,
       author,
       coverImageUrl,
@@ -461,38 +431,47 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
       showInHomeFeed,
     };
 
-    if (existing) {
-      updatePost(existing.id, payload);
-      addActivity({
-        actorName: payload.title,
-        actorId: existing.id,
-        actionText: `Blog post updated (${nextStatus})`,
-        tone: nextStatus === "Published" ? "green" : "yellow",
-      });
-      onToast(
-        nextStatus === "Draft" ? "Draft saved" : `Post updated (${nextStatus})`
-      );
-    } else {
-      const created = createPost(payload);
-      addActivity({
-        actorName: created.title,
-        actorId: created.id,
-        actionText: `Blog post created (${nextStatus})`,
-        tone: nextStatus === "Published" ? "green" : "orange",
-      });
-      onToast(
-        nextStatus === "Draft"
-          ? "Blog draft created"
-          : `Blog post saved as ${nextStatus}`
-      );
+    setSaving(true);
+    setError(null);
+    try {
+      if (existing) {
+        await updatePost(existing.id, payload);
+        addActivity({
+          actorName: payload.title,
+          actorId: existing.id,
+          actionText: `Blog post updated (${nextStatus})`,
+          tone: nextStatus === "Published" ? "green" : "yellow",
+        });
+        onToast(
+          nextStatus === "Draft" ? "Draft saved" : `Post updated (${nextStatus})`
+        );
+      } else {
+        const created = await createPost(payload);
+        if (!created) {
+          setError("Could not save blog post. Please try again.");
+          return;
+        }
+        addActivity({
+          actorName: created.title,
+          actorId: created.id,
+          actionText: `Blog post created (${nextStatus})`,
+          tone: nextStatus === "Published" ? "green" : "orange",
+        });
+        onToast(
+          nextStatus === "Draft"
+            ? "Blog draft created"
+            : `Blog post saved as ${nextStatus}`
+        );
+      }
+      navigate("/blogs");
+    } finally {
+      setSaving(false);
     }
-
-    navigate("/blogs");
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!existing) return;
-    deletePost(existing.id);
+    await deletePost(existing.id);
     addActivity({
       actorName: existing.title,
       actorId: existing.id,
@@ -548,9 +527,8 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
                 type="button"
                 className={`blg-seg-btn${readOnly ? " active" : ""}`}
                 onClick={() => {
-                  if (!readOnly && editorRef.current) {
+                  if (!readOnly && editorRef.current)
                     setContentHtml(editorRef.current.innerHTML);
-                  }
                   setReadOnly(true);
                 }}
               >
@@ -570,6 +548,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
             <button
               type="button"
               className="blg-btn-outline danger"
+              disabled={saving}
               onClick={() => setDeleteOpen(true)}
             >
               Delete
@@ -581,18 +560,22 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
               <button
                 type="button"
                 className="blg-btn-outline"
-                onClick={() => handleSave("Draft")}
+                disabled={saving}
+                onClick={() => {
+                  void handleSave("Draft");
+                }}
               >
                 Save draft
               </button>
               <button
                 type="button"
                 className="blg-btn-primary"
-                onClick={() =>
-                  handleSave(status === "Draft" ? "Published" : status)
-                }
+                disabled={saving}
+                onClick={() => {
+                  void handleSave(status === "Draft" ? "Published" : status);
+                }}
               >
-                {primaryLabel}
+                {saving ? "Saving..." : primaryLabel}
               </button>
             </>
           ) : null}
@@ -737,9 +720,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
                     >
                       U
                     </button>
-
                     <span className="blg-rte-sep" aria-hidden="true" />
-
                     <button
                       type="button"
                       className="blg-rte-btn"
@@ -762,9 +743,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
                     >
                       H3
                     </button>
-
                     <span className="blg-rte-sep" aria-hidden="true" />
-
                     <button
                       type="button"
                       className="blg-rte-btn"
@@ -798,9 +777,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
                     >
                       &ldquo;
                     </button>
-
                     <span className="blg-rte-sep" aria-hidden="true" />
-
                     <button
                       type="button"
                       className="blg-rte-btn"
@@ -875,9 +852,8 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
                     suppressContentEditableWarning
                     aria-label="Blog article editor"
                     onInput={() => {
-                      if (editorRef.current) {
+                      if (editorRef.current)
                         setContentHtml(editorRef.current.innerHTML);
-                      }
                     }}
                   />
                 </div>
@@ -887,7 +863,6 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
 
           <div className="blg-card">
             <h3 className="blg-section-title">Search and sharing (SEO)</h3>
-
             <div className="blg-field">
               <label htmlFor="blg-meta-title" className="blg-label">
                 Meta title
@@ -931,7 +906,6 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
         <div className="blg-editor-side">
           <div className="blg-card">
             <h3 className="blg-section-title">Publish</h3>
-
             <div className="blg-field">
               <label htmlFor="blg-status" className="blg-label">
                 Status
@@ -963,7 +937,6 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
                   onChange={(e) => setPublishDate(e.target.value)}
                 />
               </div>
-
               <div className="blg-field">
                 <label htmlFor="blg-pub-time" className="blg-label">
                   Time
@@ -1018,15 +991,12 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
             <h3 className="blg-section-title">Cover image</h3>
             <div
               className="blg-cover-preview"
-              style={
-                coverImageUrl ? undefined : { background: coverGradient }
-              }
+              style={coverImageUrl ? undefined : { background: coverGradient }}
             >
               {coverImageUrl ? (
                 <img src={coverImageUrl} alt="Post cover preview" />
               ) : null}
             </div>
-
             {!readOnly ? (
               <>
                 <input
@@ -1056,7 +1026,6 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
                 </div>
               </>
             ) : null}
-
             <span className="blg-hint">
               1200 x 630 px, JPG or PNG, under 1 MB
             </span>
@@ -1064,7 +1033,6 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
 
           <div className="blg-card">
             <h3 className="blg-section-title">Tags</h3>
-
             <div className="blg-tags-wrap">
               {tags.length > 0 ? (
                 tags.map((tag) => (
@@ -1118,7 +1086,12 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
                 <button
                   type="button"
                   className="blg-btn-outline"
-                  style={{ height: 30, padding: "0 11px", fontSize: 11.5, marginBottom: 12 }}
+                  style={{
+                    height: 30,
+                    padding: "0 11px",
+                    fontSize: 11.5,
+                    marginBottom: 12,
+                  }}
                   onClick={() => setTagInputOpen(true)}
                 >
                   + Add tag
@@ -1149,6 +1122,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
               <button
                 type="button"
                 className="blg-btn-outline danger"
+                disabled={saving}
                 onClick={() => setDeleteOpen(true)}
               >
                 Delete post
@@ -1162,7 +1136,9 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
         <DeleteModal
           title={existing.title}
           onCancel={() => setDeleteOpen(false)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void handleConfirmDelete();
+          }}
         />
       ) : null}
     </div>
@@ -1178,7 +1154,7 @@ export function Blogs({ mode = "list" }: BlogsProps) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { addActivity } = useMembers();
-  const { posts, deletePost } = useBlogs();
+  const { posts, loading, error, deletePost } = useBlogs();
 
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1235,9 +1211,8 @@ export function Blogs({ mode = "list" }: BlogsProps) {
       totalViews += post.views30d;
       if (post.status === "Published") {
         published += 1;
-        if (post.publishDate.startsWith(currentMonthPrefix)) {
+        if (post.publishDate.startsWith(currentMonthPrefix))
           publishedThisMonth += 1;
-        }
       } else if (post.status === "Scheduled") {
         scheduled += 1;
         if (
@@ -1268,9 +1243,8 @@ export function Blogs({ mode = "list" }: BlogsProps) {
     const query = searchQuery.trim().toLowerCase();
     return posts.filter((post) => {
       if (activeTab !== "All" && post.status !== activeTab) return false;
-      if (categoryFilter !== "All" && post.category !== categoryFilter) {
+      if (categoryFilter !== "All" && post.category !== categoryFilter)
         return false;
-      }
       if (authorFilter !== "All" && post.author !== authorFilter) return false;
       if (query) {
         const match =
@@ -1329,7 +1303,9 @@ export function Blogs({ mode = "list" }: BlogsProps) {
             </svg>
             <span>Blogs</span>
           </button>
-          <div className="blg-card">Blog post not found.</div>
+          <div className="blg-card">
+            {loading ? "Loading blog post..." : "Blog post not found."}
+          </div>
         </div>
       );
     }
@@ -1359,9 +1335,9 @@ export function Blogs({ mode = "list" }: BlogsProps) {
     { key: "Draft", label: `Draft ${counts.Draft}` },
   ];
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
-    deletePost(pendingDelete.id);
+    await deletePost(pendingDelete.id);
     addActivity({
       actorName: pendingDelete.title,
       actorId: pendingDelete.id,
@@ -1379,8 +1355,14 @@ export function Blogs({ mode = "list" }: BlogsProps) {
           Articles and success stories shown to members and on the public
           website.
         </p>
-        <span className="blg-sample-tag">Sample data</span>
+        <span className="blg-sample-tag">Live data</span>
       </div>
+
+      {error ? (
+        <p className="blg-error-text" role="alert">
+          {error}
+        </p>
+      ) : null}
 
       <div className="blg-kpi-grid">
         <div className="blg-kpi-card">
@@ -1598,7 +1580,9 @@ export function Blogs({ mode = "list" }: BlogsProps) {
               ) : (
                 <tr>
                   <td colSpan={7} className="blg-empty-row">
-                    No blog posts match your search or selected filters.
+                    {loading
+                      ? "Loading blog posts..."
+                      : "No blog posts match your search or selected filters."}
                   </td>
                 </tr>
               )}
@@ -1699,7 +1683,9 @@ export function Blogs({ mode = "list" }: BlogsProps) {
         <DeleteModal
           title={pendingDelete.title}
           onCancel={() => setPendingDelete(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void handleConfirmDelete();
+          }}
         />
       ) : null}
 

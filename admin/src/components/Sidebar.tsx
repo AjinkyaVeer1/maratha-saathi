@@ -30,19 +30,13 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", path: "/dashboard", icon: LayoutGrid },
   { label: "Members", path: "/members", icon: Users },
-  {
-    label: "Verification",
-    path: "/verification",
-    icon: UserCheck,
-    badge: 18,
-  },
+  { label: "Verification", path: "/verification", icon: UserCheck },
   { label: "Live Activity", path: "/live-activity", icon: Activity },
   { label: "Subscriptions", path: "/subscriptions", icon: Crown },
   { label: "Payments", path: "/payments", icon: CreditCard },
-  { label: "Reports", path: "/reports", icon: FileText, badge: 12 },
+  { label: "Reports", path: "/reports", icon: FileText },
   { label: "Team", path: "/teams", icon: UsersRound },
-  
-  { label: "Notification", path: "/notifications", icon: Bell, badge: 20 },
+  { label: "Notification", path: "/notifications", icon: Bell },
   { label: "Content", path: "/content", icon: Files },
   { label: "Blogs", path: "/blogs", icon: FilePlus },
   { label: "Coupons", path: "/coupons", icon: Ticket },

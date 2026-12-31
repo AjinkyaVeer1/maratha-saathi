@@ -7,11 +7,12 @@ import { useMembers } from "../context/MembersContext";
 import {
   GENDER_OPTIONS,
   MANAGED_BY_OPTIONS,
+  type MemberFilters,
+  type MemberRecord,
   PLAN_OPTIONS,
   STATUS_FILTER_OPTIONS,
   SUB_CASTE_OPTIONS,
-} from "../data/membersMock";
-import type { MemberFilters, MemberRecord } from "../types/member";
+} from "../types/member";
 import "../styles/members.css";
 
 const EMPTY_FILTERS: MemberFilters = {
@@ -184,7 +185,6 @@ export function Users() {
 
   return (
     <div className="ms-members-page">
-      {/* Uses real mock count; swap with backend totalCount once wired */}
       <h2 className="ms-members-heading">
         {filteredMembers.length.toLocaleString("en-IN")}{" "}
         {hasActiveCriteria ? "matching profiles" : "registered profiles"}
@@ -200,11 +200,7 @@ export function Users() {
             onChange={(e) => setSearchInput(e.target.value)}
             aria-label="Search members"
           />
-          <button
-            type="submit"
-            className="ms-search-btn"
-            aria-label="Search"
-          >
+          <button type="submit" className="ms-search-btn" aria-label="Search">
             <Search size={17} />
           </button>
         </form>

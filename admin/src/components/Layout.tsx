@@ -20,10 +20,9 @@ export function Layout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const adminName = localStorage.getItem("ms_admin_name") || "Tanmay Kelkar";
-  const adminRole = localStorage.getItem("ms_admin_role") || "Super Admin";
-  const adminEmail =
-    localStorage.getItem("ms_admin_email") || "admin@marathasaathi.com";
+  const adminName = localStorage.getItem("ms_admin_name") || "Admin";
+  const adminRole = localStorage.getItem("ms_admin_role") || "";
+  const adminEmail = localStorage.getItem("ms_admin_email") || "";
 
   const activeNav = NAV_ITEMS.find((item) =>
     location.pathname.startsWith(item.path)

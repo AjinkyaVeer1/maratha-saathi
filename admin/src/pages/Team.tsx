@@ -18,11 +18,7 @@ const ROLE_OPTIONS: readonly TeamRole[] = [
   "Finance",
 ];
 
-const PERMISSION_LEVELS: readonly PermissionLevel[] = [
-  "None",
-  "View",
-  "Manage",
-];
+const PERMISSION_LEVELS: readonly PermissionLevel[] = ["None", "View", "Manage"];
 
 const PERMISSION_GROUPS: ReadonlyArray<{
   key: PermissionKey;
@@ -96,27 +92,15 @@ function getAccessBadges(member: TeamMemberRecord): string[] {
   ) {
     return ["All System Access"];
   }
-
   const badges: string[] = [];
-  if (member.permissions.subscriptionPayment !== "None") {
+  if (member.permissions.subscriptionPayment !== "None")
     badges.push("Subscriptions", "Payments");
-  }
-  if (member.permissions.verification !== "None") {
-    badges.push("Verifications");
-  }
-  if (member.permissions.reports !== "None") {
-    badges.push("Reports");
-  }
-  if (member.permissions.usersProfile !== "None") {
-    badges.push("Users");
-  }
-  if (member.permissions.blogsNotification !== "None") {
+  if (member.permissions.verification !== "None") badges.push("Verifications");
+  if (member.permissions.reports !== "None") badges.push("Reports");
+  if (member.permissions.usersProfile !== "None") badges.push("Users");
+  if (member.permissions.blogsNotification !== "None")
     badges.push("Blogs & Alerts");
-  }
-  if (member.permissions.masterData !== "None") {
-    badges.push("Master Data");
-  }
-
+  if (member.permissions.masterData !== "None") badges.push("Master Data");
   return badges.length > 0 ? badges : ["No Access"];
 }
 
@@ -124,15 +108,9 @@ function buildPagination(
   current: number,
   total: number
 ): Array<number | "..."> {
-  if (total <= 6) {
-    return Array.from({ length: total }, (_, idx) => idx + 1);
-  }
-  if (current <= 3) {
-    return [1, 2, 3, 4, "...", total];
-  }
-  if (current >= total - 2) {
-    return [1, "...", total - 3, total - 2, total - 1, total];
-  }
+  if (total <= 6) return Array.from({ length: total }, (_, idx) => idx + 1);
+  if (current <= 3) return [1, 2, 3, 4, "...", total];
+  if (current >= total - 2) return [1, "...", total - 3, total - 2, total - 1, total];
   return [1, "...", current - 1, current, current + 1, "...", total];
 }
 
@@ -161,14 +139,13 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
     existingMember ? { ...existingMember.permissions } : { ...EMPTY_PERMISSIONS }
   );
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const handleRoleChange = (nextRole: string) => {
     const typedRole = nextRole as TeamRole | "";
     setRole(typedRole);
     setError(null);
-    if (typedRole) {
-      setPermissions(getDefaultPermissionsForRole(typedRole));
-    }
+    if (typedRole) setPermissions(getDefaultPermissionsForRole(typedRole));
   };
 
   const handlePermissionChange = (
@@ -179,7 +156,7 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
     setError(null);
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const trimmedName = name.trim();
@@ -202,7 +179,6 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
       setError("Please select a role before saving.");
       return;
     }
-
     const duplicate = teamMembers.some(
       (item) =>
         item.email.toLowerCase() === trimmedEmail &&
@@ -213,35 +189,48 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
       return;
     }
 
-    if (existingMember) {
-      updateTeamMember(existingMember.id, {
-        name: trimmedName,
-        mobile: digitsMobile.slice(-10),
-        email: trimmedEmail,
-        role,
-        permissions,
-      });
-      onComplete(`Updated ${trimmedName}'s role and access`);
-    } else {
-      addTeamMember({
-        name: trimmedName,
-        mobile: digitsMobile.slice(-10),
-        email: trimmedEmail,
-        role,
-        permissions,
-      });
-      onComplete(`Invitation sent to ${trimmedName}`);
+    setSubmitting(true);
+    try {
+      if (existingMember) {
+        await updateTeamMember(existingMember.id, {
+          name: trimmedName,
+          mobile: digitsMobile.slice(-10),
+          email: trimmedEmail,
+          role,
+          permissions,
+        });
+        onComplete(`Updated ${trimmedName}'s role and access`);
+      } else {
+        const created = await addTeamMember({
+          name: trimmedName,
+          mobile: digitsMobile.slice(-10),
+          email: trimmedEmail,
+          role,
+          permissions,
+        });
+        if (!created) {
+          setError("Could not invite team member.");
+          return;
+        }
+        onComplete(`Invitation sent to ${trimmedName}`);
+      }
+      navigate("/teams");
+    } finally {
+      setSubmitting(false);
     }
-
-    navigate("/teams");
   };
 
-  const handleToggleStatus = () => {
+  const handleToggleStatus = async () => {
     if (!existingMember || existingMember.role === "Super Admin") return;
-    const nextStatus = toggleTeamMemberStatus(existingMember.id);
-    if (nextStatus) {
-      onComplete(`${existingMember.name} marked ${nextStatus}`);
-      navigate("/teams");
+    setSubmitting(true);
+    try {
+      const nextStatus = await toggleTeamMemberStatus(existingMember.id);
+      if (nextStatus) {
+        onComplete(`${existingMember.name} marked ${nextStatus}`);
+        navigate("/teams");
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -405,9 +394,7 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
                         type="radio"
                         name={`${idPrefix}-${group.key}`}
                         checked={permissions[group.key] === level}
-                        onChange={() =>
-                          handlePermissionChange(group.key, level)
-                        }
+                        onChange={() => handlePermissionChange(group.key, level)}
                       />
                       <span>{level}</span>
                     </label>
@@ -429,8 +416,8 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
             >
               Cancel
             </button>
-            <button type="submit" className="tm-btn-invite">
-              {isEditing ? "Save Changes" : "Invite"}
+            <button type="submit" className="tm-btn-invite" disabled={submitting}>
+              {submitting ? "Saving..." : isEditing ? "Save Changes" : "Invite"}
             </button>
           </div>
 
@@ -440,13 +427,15 @@ function TeamFormView({ existingMember, onComplete }: TeamFormViewProps) {
               className={`tm-btn-status-toggle ${
                 existingMember.status === "Active" ? "deactivate" : "activate"
               }`}
-              disabled={existingMember.role === "Super Admin"}
+              disabled={existingMember.role === "Super Admin" || submitting}
               title={
                 existingMember.role === "Super Admin"
                   ? "Super Admin cannot be deactivated"
                   : undefined
               }
-              onClick={handleToggleStatus}
+              onClick={() => {
+                void handleToggleStatus();
+              }}
             >
               {existingMember.status === "Active"
                 ? "Deactivate Account"
@@ -481,7 +470,6 @@ export function Team({ mode = "list" }: TeamProps) {
   const filteredMembers = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     if (!query) return teamMembers;
-
     return teamMembers.filter(
       (member) =>
         member.name.toLowerCase().includes(query) ||
@@ -539,7 +527,6 @@ export function Team({ mode = "list" }: TeamProps) {
         </div>
       );
     }
-
     return (
       <>
         <TeamFormView

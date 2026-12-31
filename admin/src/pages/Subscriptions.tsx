@@ -55,15 +55,9 @@ function buildPagination(
   current: number,
   total: number
 ): Array<number | "..."> {
-  if (total <= 6) {
-    return Array.from({ length: total }, (_, idx) => idx + 1);
-  }
-  if (current <= 3) {
-    return [1, 2, 3, 4, "...", total];
-  }
-  if (current >= total - 2) {
-    return [1, "...", total - 3, total - 2, total - 1, total];
-  }
+  if (total <= 6) return Array.from({ length: total }, (_, idx) => idx + 1);
+  if (current <= 3) return [1, 2, 3, 4, "...", total];
+  if (current >= total - 2) return [1, "...", total - 3, total - 2, total - 1, total];
   return [1, "...", current - 1, current, current + 1, "...", total];
 }
 
@@ -108,11 +102,7 @@ function InlineDropdown({
           strokeLinejoin="round"
           aria-hidden="true"
         >
-          {isOpen ? (
-            <path d="M18 15l-6-6-6 6" />
-          ) : (
-            <path d="M6 9l6 6 6-6" />
-          )}
+          {isOpen ? <path d="M18 15l-6-6-6 6" /> : <path d="M6 9l6 6 6-6" />}
         </svg>
       </button>
 
@@ -162,24 +152,19 @@ export function Subscriptions() {
         setOpenDropdown(null);
       }
     };
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpenDropdown(null);
-      }
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenDropdown(null);
     };
-
     document.addEventListener("mousedown", handleOutsideClick);
-    document.addEventListener("keydown", handleEscape);
+    document.addEventListener("keydown", handleEsc);
     return () => {
       document.removeEventListener("mousedown", handleOutsideClick);
-      document.removeEventListener("keydown", handleEscape);
+      document.removeEventListener("keydown", handleEsc);
     };
   }, []);
 
   const allRows = useMemo<SubscriptionRow[]>(() => {
     const rows: SubscriptionRow[] = [];
-
     members.forEach((member) => {
       if (member.subscriptions.length > 0) {
         member.subscriptions.forEach((sub) => {
@@ -219,13 +204,11 @@ export function Subscriptions() {
         });
       }
     });
-
     return rows;
   }, [members]);
 
   const filteredRows = useMemo(() => {
     const query = appliedQuery.trim().toLowerCase();
-
     return allRows.filter((row) => {
       if (query) {
         const matches =
@@ -238,23 +221,16 @@ export function Subscriptions() {
           row.status.toLowerCase().includes(query);
         if (!matches) return false;
       }
-
-      if (appliedFilters.gender && row.gender !== appliedFilters.gender) {
+      if (appliedFilters.gender && row.gender !== appliedFilters.gender)
         return false;
-      }
       if (
         appliedFilters.managedBy &&
         row.managedBy !== appliedFilters.managedBy
-      ) {
+      )
         return false;
-      }
-      if (appliedFilters.plan && row.plan !== appliedFilters.plan) {
+      if (appliedFilters.plan && row.plan !== appliedFilters.plan) return false;
+      if (appliedFilters.status && row.status !== appliedFilters.status)
         return false;
-      }
-      if (appliedFilters.status && row.status !== appliedFilters.status) {
-        return false;
-      }
-
       return true;
     });
   }, [allRows, appliedQuery, appliedFilters]);
@@ -299,7 +275,6 @@ export function Subscriptions() {
 
   return (
     <div className="sub-wrap">
-      {/* Uses live mock count; swap with backend totalCount once wired */}
       <h2 className="sub-heading">
         {filteredRows.length.toLocaleString("en-IN")}{" "}
         {hasActiveCriteria ? "matching subscriptions" : "Subscribed profiles"}

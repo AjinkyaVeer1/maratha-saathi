@@ -1,6 +1,12 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { useMembers } from "../context/MembersContext";
+import { apiClient, getApiErrorMessage } from "../api/client";
+import {
+  type ActivityTone,
+  type ReportPriority,
+  type ReportStatus,
+  useMembers,
+} from "../context/MembersContext";
 import type {
   MemberPhotoItem,
   MemberRecord,
@@ -10,10 +16,6 @@ import type {
   VerificationStatus,
 } from "../types/member";
 import "./MemberDetail.css";
-
-type ReportPriority = "High" | "Medium" | "Low";
-type ReportStatus = "In Process" | "Pending" | "Solved" | "Closed";
-type ActivityTone = "orange" | "red" | "yellow" | "green";
 
 interface MemberReportRecord {
   id: string;
@@ -69,9 +71,8 @@ const REQUEST_SUBTABS: ReadonlyArray<{
 
 const REPORT_STATUS_OPTIONS: readonly ReportStatus[] = [
   "In Process",
-  "Pending",
+  "Escalated",
   "Solved",
-  "Closed",
 ];
 
 const ROWS_PER_PAGE = 6;
@@ -328,18 +329,7 @@ function getPriorityBadgeClass(priority: ReportPriority): string {
 function getReportStatusBadgeClass(status: ReportStatus): string {
   if (status === "Solved") return "md-badge md-badge-green";
   if (status === "In Process") return "md-badge md-badge-amber";
-  if (status === "Closed") return "md-badge md-badge-silver";
   return "md-badge md-badge-gray";
-}
-
-function formatNowLabel(): string {
-  const now = new Date();
-  const time = now.toLocaleTimeString("en-IN", {
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  });
-  return `Today, ${time}`;
 }
 
 function buildPagination(
@@ -358,91 +348,6 @@ function buildPagination(
   return [1, "...", current - 1, current, current + 1, "...", total];
 }
 
-function buildDefaultReports(): MemberReportRecord[] {
-  return [
-    {
-      id: "rep-1",
-      ticket: "2568",
-      issue: "Fake or Misleading Profile",
-      description:
-        "I found the profile called Pooja Bhosale, ID - MS160926 is a fake profile please take necessary action against it.",
-      priority: "High",
-      status: "In Process",
-    },
-    {
-      id: "rep-2",
-      ticket: "2569",
-      issue: "Fake or Misleading Profile",
-      description:
-        "I found the profile called Pooja Bhosale, ID - MS160926 is a fake profile please take necessary action against it.",
-      priority: "Medium",
-      status: "Solved",
-    },
-    {
-      id: "rep-3",
-      ticket: "2570",
-      issue: "Incorrect Contact Information",
-      description:
-        "The contact number listed on the profile appears unreachable when attempting to connect via family.",
-      priority: "Low",
-      status: "Solved",
-    },
-  ];
-}
-
-function buildInitialActivity(member: MemberRecord): MemberActivityItem[] {
-  const items: MemberActivityItem[] = [];
-  const firstSent = member.requests.find((req) => req.category === "Sent");
-  const firstAccepted = member.requests.find(
-    (req) => req.category === "Accepted"
-  );
-
-  if (firstSent) {
-    items.push({
-      id: "act-sent",
-      title: `Sent request to ${firstSent.name}`,
-      timestamp: firstSent.dateLabel,
-      tone: "orange",
-    });
-  }
-
-  if (member.verificationStatus === "Verified") {
-    items.push({
-      id: "act-ver",
-      title: "ID verification approved by admin",
-      timestamp: member.joined,
-      tone: "red",
-    });
-  }
-
-  if (member.plan !== "Free") {
-    items.push({
-      id: "act-plan",
-      title: `Upgraded to ${member.plan}`,
-      timestamp: member.subscriptions[0]?.started ?? member.joined,
-      tone: "yellow",
-    });
-  }
-
-  if (firstAccepted) {
-    items.push({
-      id: "act-acc",
-      title: `${firstAccepted.name} accepted request`,
-      timestamp: firstAccepted.dateLabel,
-      tone: "green",
-    });
-  }
-
-  items.push({
-    id: "act-joined",
-    title: "Joined Maratha Saathi",
-    timestamp: member.joined,
-    tone: "green",
-  });
-
-  return items;
-}
-
 interface MemberDetailViewProps {
   member: MemberRecord;
   allMembers: MemberRecord[];
@@ -451,23 +356,18 @@ interface MemberDetailViewProps {
 function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
   const navigate = useNavigate();
   const {
+    reports: contextReports,
+    activities: contextActivities,
     toggleMemberSuspension,
     togglePhotoVisibility,
     updateMemberProfile,
+    updateReportStatus,
   } = useMembers();
 
   const [activeTab, setActiveTab] = useState<MainTabKey>("personal");
   const [requestTab, setRequestTab] = useState<RequestCategory>("Accepted");
   const [requestPage, setRequestPage] = useState(1);
   const [reportPage, setReportPage] = useState(1);
-
-  // Local mock state until backend endpoints for reports/activity are connected
-  const [reports, setReports] = useState<MemberReportRecord[]>(() =>
-    buildDefaultReports()
-  );
-  const [activityLog, setActivityLog] = useState<MemberActivityItem[]>(() =>
-    buildInitialActivity(member)
-  );
 
   const [selectedReport, setSelectedReport] =
     useState<MemberReportRecord | null>(null);
@@ -478,6 +378,7 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
 
   const [messageModalOpen, setMessageModalOpen] = useState(false);
   const [messageText, setMessageText] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
   const [suspendModalOpen, setSuspendModalOpen] = useState(false);
   const [suspendReason, setSuspendReason] = useState("");
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -500,6 +401,38 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const memberReports = useMemo<MemberReportRecord[]>(
+    () =>
+      contextReports
+        .filter((rep) => rep.memberId === member.id)
+        .map((rep) => ({
+          id: rep.id,
+          ticket: rep.ticket,
+          issue: rep.issue,
+          description: rep.description,
+          priority: rep.priority,
+          status: rep.status === "Escalated" ? "Escalated" : rep.status,
+        })),
+    [contextReports, member.id]
+  );
+
+  const activityLog = useMemo<MemberActivityItem[]>(
+    () =>
+      contextActivities
+        .filter(
+          (act) => act.actorId === member.id || act.targetId === member.id
+        )
+        .map((act) => ({
+          id: act.id,
+          title: [act.actorName, act.actionText, act.targetName]
+            .filter(Boolean)
+            .join(" "),
+          timestamp: act.timestamp,
+          tone: act.tone,
+        })),
+    [contextActivities, member.id]
+  );
+
   const verificationBadge = getVerificationBadge(member.verificationStatus);
 
   const filteredRequests = useMemo(
@@ -518,29 +451,16 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
 
   const reportTotalPages = Math.max(
     1,
-    Math.ceil(reports.length / ROWS_PER_PAGE)
+    Math.ceil(memberReports.length / ROWS_PER_PAGE)
   );
   const pagedReports = useMemo(() => {
     const start = (reportPage - 1) * ROWS_PER_PAGE;
-    return reports.slice(start, start + ROWS_PER_PAGE);
-  }, [reports, reportPage]);
+    return memberReports.slice(start, start + ROWS_PER_PAGE);
+  }, [memberReports, reportPage]);
 
-  const pushActivity = (title: string, tone: ActivityTone) => {
-    setActivityLog((prev) => [
-      { id: `act-${Date.now()}`, title, timestamp: formatNowLabel(), tone },
-      ...prev,
-    ]);
-  };
-
-  const handleTogglePhoto = (photo: MemberPhotoItem) => {
+  const handleTogglePhoto = async (photo: MemberPhotoItem) => {
     const nextVisible = !photo.visible;
-    togglePhotoVisibility(member.id, photo.id);
-    pushActivity(
-      nextVisible
-        ? `${photo.label} visibility turned on by admin`
-        : `${photo.label} visibility restricted by admin`,
-      nextVisible ? "green" : "orange"
-    );
+    await togglePhotoVisibility(member.id, photo.id);
     setToast(
       nextVisible ? "Photo visibility turned on" : "Photo visibility restricted"
     );
@@ -551,40 +471,38 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
     setDraftReportStatus(report.status);
   };
 
-  const handleSaveReportStatus = () => {
+  const handleSaveReportStatus = async () => {
     if (!selectedReport) return;
-    setReports((prev) =>
-      prev.map((rep) =>
-        rep.id === selectedReport.id
-          ? { ...rep, status: draftReportStatus }
-          : rep
-      )
-    );
-    pushActivity(
-      `Ticket #${selectedReport.ticket} updated to ${draftReportStatus}`,
-      draftReportStatus === "Solved" ? "green" : "yellow"
-    );
+    await updateReportStatus(selectedReport.id, draftReportStatus);
     setSelectedReport(null);
-    setToast(`Ticket #${selectedReport.ticket} saved as ${draftReportStatus}`);
-  };
-
-  const handleSendMessage = () => {
-    if (!messageText.trim()) return;
-    pushActivity(`Admin sent message to ${member.name}`, "orange");
-    setMessageText("");
-    setMessageModalOpen(false);
-    setToast(`Message sent to ${member.name}`);
-  };
-
-  const handleConfirmSuspend = () => {
-    const isSuspending = member.accountStatus === "Active";
-    toggleMemberSuspension(member.id);
-    pushActivity(
-      isSuspending
-        ? `Account suspended by admin${suspendReason.trim() ? `: ${suspendReason.trim()}` : ""}`
-        : "Account reactivated by admin",
-      isSuspending ? "red" : "green"
+    setToast(
+      `Ticket #${selectedReport.ticket} saved as ${draftReportStatus}`
     );
+  };
+
+  const handleSendMessage = async () => {
+    const trimmed = messageText.trim();
+    if (!trimmed) return;
+    setSendingMessage(true);
+    try {
+      await apiClient.post(`/admin/members/${member.id}/notify`, {
+        title: "Message from Admin",
+        body: trimmed,
+      });
+      setMessageText("");
+      setMessageModalOpen(false);
+      setToast(`Message sent to ${member.name}`);
+    } catch (err) {
+      setToast(getApiErrorMessage(err, "Could not send message."));
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
+  const handleConfirmSuspend = async () => {
+    const isSuspending = member.accountStatus === "Active";
+    const next = await toggleMemberSuspension(member.id);
+    if (!next) return;
     setSuspendReason("");
     setSuspendModalOpen(false);
     setToast(
@@ -608,9 +526,9 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
     setEditModalOpen(true);
   };
 
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
     const parsedAge = Number.parseInt(editForm.age, 10);
-    updateMemberProfile(member.id, {
+    await updateMemberProfile(member.id, {
       name: editForm.name.trim() || member.name,
       age: Number.isFinite(parsedAge) && parsedAge > 0 ? parsedAge : member.age,
       city: editForm.city.trim() || member.city,
@@ -620,7 +538,6 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
       profession: editForm.profession.trim(),
       about: editForm.about.trim(),
     });
-    pushActivity("Profile details updated by admin", "yellow");
     setEditModalOpen(false);
     setToast("Member profile updated");
   };
@@ -646,8 +563,11 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
   );
 
   const repStartIndex =
-    reports.length === 0 ? 0 : (reportPage - 1) * ROWS_PER_PAGE + 1;
-  const repEndIndex = Math.min(reportPage * ROWS_PER_PAGE, reports.length);
+    memberReports.length === 0 ? 0 : (reportPage - 1) * ROWS_PER_PAGE + 1;
+  const repEndIndex = Math.min(
+    reportPage * ROWS_PER_PAGE,
+    memberReports.length
+  );
 
   if (selectedReport) {
     return (
@@ -701,7 +621,9 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
             <button
               type="button"
               className="md-btn md-btn-primary"
-              onClick={handleSaveReportStatus}
+              onClick={() => {
+                void handleSaveReportStatus();
+              }}
             >
               Save
             </button>
@@ -1069,7 +991,9 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                   <button
                     type="button"
                     className={`md-photo-toggle-btn ${photo.visible ? "restrict" : "enable"}`}
-                    onClick={() => handleTogglePhoto(photo)}
+                    onClick={() => {
+                      void handleTogglePhoto(photo);
+                    }}
                   >
                     {photo.visible
                       ? "Restrict Visibility"
@@ -1389,10 +1313,10 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
             </div>
           </div>
 
-          {reports.length > 0 ? (
+          {memberReports.length > 0 ? (
             <div className="md-pagination">
               <span className="md-page-summary">
-                Showing {repStartIndex}–{repEndIndex} of {reports.length}
+                Showing {repStartIndex}–{repEndIndex} of {memberReports.length}
               </span>
               <div className="md-page-controls">
                 <button
@@ -1441,17 +1365,21 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
       {activeTab === "activity" ? (
         <div className="md-card">
           <h3 className="md-section-title">Recent Activity</h3>
-          <div className="md-activity-list">
-            {activityLog.map((item) => (
-              <div key={item.id} className="md-activity-item">
-                <span className={`md-dot md-dot-${item.tone}`} />
-                <div>
-                  <p className="md-activity-title">{item.title}</p>
-                  <p className="md-activity-time">{item.timestamp}</p>
+          {activityLog.length > 0 ? (
+            <div className="md-activity-list">
+              {activityLog.map((item) => (
+                <div key={item.id} className="md-activity-item">
+                  <span className={`md-dot md-dot-${item.tone}`} />
+                  <div>
+                    <p className="md-activity-title">{item.title}</p>
+                    <p className="md-activity-time">{item.timestamp}</p>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <p className="md-about-text">No recent activity recorded.</p>
+          )}
         </div>
       ) : null}
 
@@ -1559,10 +1487,12 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <button
                 type="button"
                 className="md-btn md-btn-primary"
-                disabled={!messageText.trim()}
-                onClick={handleSendMessage}
+                disabled={!messageText.trim() || sendingMessage}
+                onClick={() => {
+                  void handleSendMessage();
+                }}
               >
-                Send Message
+                {sendingMessage ? "Sending..." : "Send Message"}
               </button>
             </div>
           </div>
@@ -1620,7 +1550,9 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <button
                 type="button"
                 className="md-btn md-btn-primary"
-                onClick={handleConfirmSuspend}
+                onClick={() => {
+                  void handleConfirmSuspend();
+                }}
               >
                 {member.accountStatus === "Active"
                   ? "Confirm Suspend"
@@ -1768,7 +1700,9 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <button
                 type="button"
                 className="md-btn md-btn-primary"
-                onClick={handleSaveEdit}
+                onClick={() => {
+                  void handleSaveEdit();
+                }}
               >
                 Save Changes
               </button>

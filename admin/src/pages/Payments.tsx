@@ -108,9 +108,7 @@ function formatDateTimeLabel(timestamp: number): string {
     })
     .toUpperCase();
 
-  if (isToday) {
-    return `Today, ${time}`;
-  }
+  if (isToday) return `Today, ${time}`;
 
   const dayPart = date.toLocaleDateString("en-IN", {
     day: "numeric",
@@ -126,9 +124,15 @@ function matchesDateRange(timestamp: number, range: DateRangeKey): boolean {
   const now = new Date();
   const year = now.getFullYear();
   const month = now.getMonth();
-  const endOfToday = new Date(year, month, now.getDate(), 23, 59, 59, 999).getTime();
-
-  // Indian financial year runs April 1 to March 31
+  const endOfToday = new Date(
+    year,
+    month,
+    now.getDate(),
+    23,
+    59,
+    59,
+    999
+  ).getTime();
   const currentFyStartYear = month >= 3 ? year : year - 1;
 
   if (range === "Current Month") {
@@ -136,35 +140,45 @@ function matchesDateRange(timestamp: number, range: DateRangeKey): boolean {
     const end = new Date(year, month + 1, 0, 23, 59, 59, 999).getTime();
     return timestamp >= start && timestamp <= end;
   }
-
   if (range === "Last Month") {
     const start = new Date(year, month - 1, 1, 0, 0, 0, 0).getTime();
     const end = new Date(year, month, 0, 23, 59, 59, 999).getTime();
     return timestamp >= start && timestamp <= end;
   }
-
   if (range === "Last 3 Months") {
     const start = new Date(year, month - 3, now.getDate(), 0, 0, 0, 0).getTime();
     return timestamp >= start && timestamp <= endOfToday;
   }
-
   if (range === "Last 6 Months") {
     const start = new Date(year, month - 6, now.getDate(), 0, 0, 0, 0).getTime();
     return timestamp >= start && timestamp <= endOfToday;
   }
-
   if (range === "Current Financial Year") {
     const start = new Date(currentFyStartYear, 3, 1, 0, 0, 0, 0).getTime();
-    const end = new Date(currentFyStartYear + 1, 2, 31, 23, 59, 59, 999).getTime();
+    const end = new Date(
+      currentFyStartYear + 1,
+      2,
+      31,
+      23,
+      59,
+      59,
+      999
+    ).getTime();
     return timestamp >= start && timestamp <= end;
   }
-
   if (range === "Last Financial Year") {
     const start = new Date(currentFyStartYear - 1, 3, 1, 0, 0, 0, 0).getTime();
-    const end = new Date(currentFyStartYear, 2, 31, 23, 59, 59, 999).getTime();
+    const end = new Date(
+      currentFyStartYear,
+      2,
+      31,
+      23,
+      59,
+      59,
+      999
+    ).getTime();
     return timestamp >= start && timestamp <= end;
   }
-
   return true;
 }
 
@@ -172,131 +186,16 @@ function buildPagination(
   current: number,
   total: number
 ): Array<number | "..."> {
-  if (total <= 6) {
-    return Array.from({ length: total }, (_, idx) => idx + 1);
-  }
-  if (current <= 3) {
-    return [1, 2, 3, 4, "...", total];
-  }
-  if (current >= total - 2) {
-    return [1, "...", total - 3, total - 2, total - 1, total];
-  }
+  if (total <= 6) return Array.from({ length: total }, (_, idx) => idx + 1);
+  if (current <= 3) return [1, 2, 3, 4, "...", total];
+  if (current >= total - 2) return [1, "...", total - 3, total - 2, total - 1, total];
   return [1, "...", current - 1, current, current + 1, "...", total];
 }
 
 function buildPaymentRows(members: MemberRecord[]): PaymentRow[] {
   const rows: PaymentRow[] = [];
-  let invCounter = 12;
+  let invCounter = 1;
 
-  const findByIndex = (idx: number) => members[idx % Math.max(members.length, 1)];
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth();
-  const d = now.getDate();
-
-  // Sample recent attempts spanning Current Month, Last Month, and Last FY
-  const extraSamples: Array<{
-    memberIdx: number;
-    plan: PaidPlan;
-    status: PaymentStatus;
-    timestamp: number;
-    upiReference: string;
-    failureReason?: string;
-  }> = [
-    {
-      memberIdx: 0,
-      plan: "Gold",
-      status: "Success",
-      timestamp: new Date(y, m, d, 14, 30).getTime(),
-      upiReference: "658975412312",
-    },
-    {
-      memberIdx: 2,
-      plan: "Gold",
-      status: "Failed",
-      timestamp: new Date(y, m, d, 11, 45).getTime(),
-      upiReference: "--",
-      failureReason: "UPI collect request timed out before approval.",
-    },
-    {
-      memberIdx: 1,
-      plan: "Silver",
-      status: "Failed",
-      timestamp: new Date(y, m, Math.max(1, d - 4), 12, 15).getTime(),
-      upiReference: "--",
-      failureReason: "Insufficient balance reported by issuing bank.",
-    },
-    {
-      memberIdx: 3,
-      plan: "Gold",
-      status: "Success",
-      timestamp: new Date(y, m - 1, 18, 16, 20).getTime(),
-      upiReference: "658912349876",
-    },
-    {
-      memberIdx: 4,
-      plan: "Silver",
-      status: "Failed",
-      timestamp: new Date(y, m - 1, 9, 10, 5).getTime(),
-      upiReference: "--",
-      failureReason: "Transaction cancelled by member in UPI app.",
-    },
-    {
-      memberIdx: 5,
-      plan: "Silver",
-      status: "Success",
-      timestamp: new Date(y, m - 5, 14, 15, 40).getTime(),
-      upiReference: "599874512036",
-    },
-    {
-      memberIdx: 6,
-      plan: "Gold",
-      status: "Success",
-      timestamp: new Date(m >= 3 ? y : y - 1, 1, 11, 13, 10).getTime(),
-      upiReference: "548796321458",
-    },
-    {
-      memberIdx: 7,
-      plan: "Silver",
-      status: "Failed",
-      timestamp: new Date(m >= 3 ? y - 1 : y - 2, 10, 22, 18, 30).getTime(),
-      upiReference: "--",
-      failureReason: "Bank server temporarily unavailable.",
-    },
-  ];
-
-  if (members.length > 0) {
-    extraSamples.forEach((sample, idx) => {
-      const member = findByIndex(sample.memberIdx);
-      const amountValue = sample.plan === "Gold" ? 1490 : 990;
-      const invoiceNo =
-        sample.status === "Success"
-          ? `INV-${String(invCounter).padStart(5, "0")}`
-          : "--";
-      if (sample.status === "Success") invCounter += 1;
-
-      rows.push({
-        id: `sample-pay-${idx}`,
-        invoiceNo,
-        memberId: member.id,
-        name: member.name,
-        mobile: member.personal.mobile,
-        email: member.personal.email,
-        city: member.city,
-        amountValue,
-        amountLabel: formatInr(amountValue),
-        dateLabel: formatDateTimeLabel(sample.timestamp),
-        timestamp: sample.timestamp,
-        method: "UPI",
-        upiReference: sample.upiReference,
-        plan: sample.plan,
-        status: sample.status,
-        failureReason: sample.failureReason,
-      });
-    });
-  }
-
-  // Pull real subscription payments from MembersContext
   members.forEach((member) => {
     member.subscriptions.forEach((sub) => {
       const amountValue =
@@ -356,7 +255,7 @@ function buildInvoiceHtml(row: PaymentRow): string {
   <div class="top">
     <div>
       <p class="brand">Maratha Saathi</p>
-      <p class="muted">Tax Invoice (Sample Admin Copy)</p>
+      <p class="muted">Tax Invoice</p>
     </div>
     <div style="text-align:right">
       <div class="val">${escapeHtml(row.invoiceNo)}</div>
@@ -382,7 +281,7 @@ function buildInvoiceHtml(row: PaymentRow): string {
       <tr class="total"><td>Total Paid (GST Inclusive)</td><td class="right">${escapeHtml(row.amountLabel)}</td></tr>
     </tbody>
   </table>
-  <p class="foot">This is a computer-generated sample invoice from the Maratha Saathi Admin Console.</p>
+  <p class="foot">Computer-generated invoice from the Maratha Saathi Admin Console.</p>
 </body>
 </html>`;
 }
@@ -428,11 +327,7 @@ function InlineDropdown({
           strokeLinejoin="round"
           aria-hidden="true"
         >
-          {isOpen ? (
-            <path d="M18 15l-6-6-6 6" />
-          ) : (
-            <path d="M6 9l6 6 6-6" />
-          )}
+          {isOpen ? <path d="M18 15l-6-6-6 6" /> : <path d="M6 9l6 6 6-6" />}
         </svg>
       </button>
 
@@ -466,8 +361,7 @@ export function Payments() {
 
   const [searchInput, setSearchInput] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
-  const [draftFilters, setDraftFilters] =
-    useState<PaymentFilters>(EMPTY_FILTERS);
+  const [draftFilters, setDraftFilters] = useState<PaymentFilters>(EMPTY_FILTERS);
   const [appliedFilters, setAppliedFilters] =
     useState<PaymentFilters>(EMPTY_FILTERS);
   const [openDropdown, setOpenDropdown] = useState<DropdownKey | null>(null);
@@ -485,19 +379,17 @@ export function Payments() {
         setOpenDropdown(null);
       }
     };
-
-    const handleEscape = (event: KeyboardEvent) => {
+    const handleEsc = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setOpenDropdown(null);
         setSelectedRow(null);
       }
     };
-
     document.addEventListener("mousedown", handleOutsideClick);
-    document.addEventListener("keydown", handleEscape);
+    document.addEventListener("keydown", handleEsc);
     return () => {
       document.removeEventListener("mousedown", handleOutsideClick);
-      document.removeEventListener("keydown", handleEscape);
+      document.removeEventListener("keydown", handleEsc);
     };
   }, []);
 
@@ -516,7 +408,6 @@ export function Payments() {
 
   const filteredRows = useMemo(() => {
     const query = appliedQuery.trim().toLowerCase();
-
     return allRows.filter((row) => {
       if (query) {
         const matches =
@@ -529,20 +420,15 @@ export function Payments() {
           row.status.toLowerCase().includes(query);
         if (!matches) return false;
       }
-
-      if (appliedFilters.plan && row.plan !== appliedFilters.plan) {
+      if (appliedFilters.plan && row.plan !== appliedFilters.plan) return false;
+      if (appliedFilters.status && row.status !== appliedFilters.status)
         return false;
-      }
-      if (appliedFilters.status && row.status !== appliedFilters.status) {
-        return false;
-      }
       if (
         appliedFilters.dateRange &&
         !matchesDateRange(row.timestamp, appliedFilters.dateRange)
       ) {
         return false;
       }
-
       return true;
     });
   }, [allRows, appliedQuery, appliedFilters]);
@@ -551,7 +437,6 @@ export function Payments() {
     let collected = 0;
     let successCount = 0;
     let failedCount = 0;
-
     filteredRows.forEach((row) => {
       if (row.status === "Success") {
         collected += row.amountValue;
@@ -560,7 +445,6 @@ export function Payments() {
         failedCount += 1;
       }
     });
-
     const { gst } = extractInclusiveGst(collected);
     return { collected, successCount, failedCount, gst };
   }, [filteredRows]);
@@ -608,7 +492,6 @@ export function Payments() {
   const startIndex =
     filteredRows.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
   const endIndex = Math.min(safePage * PAGE_SIZE, filteredRows.length);
-
   const selectedGst = selectedRow
     ? extractInclusiveGst(selectedRow.amountValue)
     : null;
@@ -712,7 +595,6 @@ export function Payments() {
         </div>
       </div>
 
-      {/* Live totals from filtered mock rows; swap with backend aggregates once wired */}
       <div className="pay-kpi-grid">
         <div className="pay-kpi-card">
           <span className="pay-kpi-label">Collected</span>
@@ -770,9 +652,7 @@ export function Payments() {
                           className="pay-member-link"
                           disabled={!canOpenMember}
                           onClick={() => {
-                            if (row.memberId) {
-                              navigate(`/members/${row.memberId}`);
-                            }
+                            if (row.memberId) navigate(`/members/${row.memberId}`);
                           }}
                         >
                           {row.name}

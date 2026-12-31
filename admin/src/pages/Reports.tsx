@@ -176,6 +176,7 @@ function ReportDetailView({
   const navigate = useNavigate();
   const { updateReportStatus } = useMembers();
   const [draftStatus, setDraftStatus] = useState<ReportStatus>(report.status);
+  const [saving, setSaving] = useState(false);
 
   const displayName = member?.name ?? "Unknown Member";
   const displayId = member?.id ?? report.memberId;
@@ -183,10 +184,15 @@ function ReportDetailView({
     ? getVerificationBadge(member.verificationStatus)
     : null;
 
-  const handleSave = () => {
-    updateReportStatus(report.id, draftStatus);
-    onSaved(`Ticket #${report.ticket} updated to ${draftStatus}`);
-    navigate("/reports");
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await updateReportStatus(report.id, draftStatus);
+      onSaved(`Ticket #${report.ticket} updated to ${draftStatus}`);
+      navigate("/reports");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -314,8 +320,15 @@ function ReportDetailView({
           >
             Cancel
           </button>
-          <button type="button" className="rep-btn-save" onClick={handleSave}>
-            Save
+          <button
+            type="button"
+            className="rep-btn-save"
+            disabled={saving}
+            onClick={() => {
+              void handleSave();
+            }}
+          >
+            {saving ? "Saving..." : "Save"}
           </button>
         </div>
       </div>

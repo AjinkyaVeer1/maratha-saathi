@@ -55,16 +55,11 @@ function sanitizeHtml(rawHtml: string): string {
     if (node.nodeType === Node.TEXT_NODE) {
       return document.createTextNode(node.textContent ?? "");
     }
-    if (node.nodeType !== Node.ELEMENT_NODE) {
-      return null;
-    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return null;
 
     const element = node as HTMLElement;
     const tag = element.tagName.toUpperCase();
-
-    if (tag === "SCRIPT" || tag === "STYLE") {
-      return null;
-    }
+    if (tag === "SCRIPT" || tag === "STYLE") return null;
 
     if (!ALLOWED_TAGS.has(tag)) {
       const fragment = document.createDocumentFragment();
@@ -89,7 +84,6 @@ function sanitizeHtml(rawHtml: string): string {
       const cleaned = cleanNode(child);
       if (cleaned) cleanEl.appendChild(cleaned);
     });
-
     return cleanEl;
   };
 
@@ -98,7 +92,6 @@ function sanitizeHtml(rawHtml: string): string {
     const cleaned = cleanNode(child);
     if (cleaned) container.appendChild(cleaned);
   });
-
   return container.innerHTML;
 }
 
@@ -132,15 +125,9 @@ function buildPagination(
   current: number,
   total: number
 ): Array<number | "..."> {
-  if (total <= 6) {
-    return Array.from({ length: total }, (_, idx) => idx + 1);
-  }
-  if (current <= 3) {
-    return [1, 2, 3, 4, "...", total];
-  }
-  if (current >= total - 2) {
-    return [1, "...", total - 3, total - 2, total - 1, total];
-  }
+  if (total <= 6) return Array.from({ length: total }, (_, idx) => idx + 1);
+  if (current <= 3) return [1, 2, 3, 4, "...", total];
+  if (current >= total - 2) return [1, "...", total - 3, total - 2, total - 1, total];
   return [1, "...", current - 1, current, current + 1, "...", total];
 }
 
@@ -232,9 +219,9 @@ function ContentEditor({
   const [linkBarOpen, setLinkBarOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState("https://");
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  // Sync HTML into contentEditable on mount, mode flip, or version restore
   useEffect(() => {
     if (!readOnly && editorRef.current) {
       editorRef.current.innerHTML = sanitizeHtml(contentHtml);
@@ -254,17 +241,11 @@ function ContentEditor({
     );
   };
 
-  const focusEditor = () => {
-    editorRef.current?.focus();
-  };
-
   const runFormat = (command: string, value?: string) => {
     if (readOnly) return;
-    focusEditor();
+    editorRef.current?.focus();
     document.execCommand(command, false, value);
-    if (editorRef.current) {
-      setContentHtml(editorRef.current.innerHTML);
-    }
+    if (editorRef.current) setContentHtml(editorRef.current.innerHTML);
   };
 
   const handleOpenLinkBar = () => {
@@ -285,25 +266,23 @@ function ContentEditor({
       setError("Enter a valid link starting with https://, mailto:, or /.");
       return;
     }
-
-    focusEditor();
+    editorRef.current?.focus();
     const selection = window.getSelection();
     if (savedRangeRef.current && selection) {
       selection.removeAllRanges();
       selection.addRange(savedRangeRef.current);
     }
-
     document.execCommand("createLink", false, trimmed);
-    if (editorRef.current) {
-      setContentHtml(editorRef.current.innerHTML);
-    }
+    if (editorRef.current) setContentHtml(editorRef.current.innerHTML);
     setLinkBarOpen(false);
     setError(null);
   };
 
   const handleInsertTable = () => {
-    const tableMarkup = `<table><thead><tr><th>Column 1</th><th>Column 2</th></tr></thead><tbody><tr><td>Value 1</td><td>Value 2</td></tr></tbody></table><p></p>`;
-    runFormat("insertHTML", tableMarkup);
+    runFormat(
+      "insertHTML",
+      `<table><thead><tr><th>Column 1</th><th>Column 2</th></tr></thead><tbody><tr><td>Value 1</td><td>Value 2</td></tr></tbody></table><p></p>`
+    );
   };
 
   const handleRestoreVersion = (snapshot: ContentVersionSnapshot) => {
@@ -317,39 +296,59 @@ function ContentEditor({
     );
   };
 
-  const handleSave = (publishNewVersion: boolean, overrideStatus?: ContentStatus) => {
+  const handleSave = async (
+    publishNewVersion: boolean,
+    overrideStatus?: ContentStatus
+  ) => {
     const nextTitle = title.trim();
     const nextSlug = normalizeSlug(slug || slugifyTitle(nextTitle));
     const currentHtml =
-      !readOnly && editorRef.current
-        ? editorRef.current.innerHTML
-        : contentHtml;
+      !readOnly && editorRef.current ? editorRef.current.innerHTML : contentHtml;
     const cleanHtml = sanitizeHtml(currentHtml);
 
-    if (!nextTitle) {
-      setError("Please enter a page title.");
-      return;
-    }
-    if (!nextSlug) {
-      setError("Please enter a valid URL slug (e.g. /privacy-policy).");
-      return;
-    }
+    if (!nextTitle) return setError("Please enter a page title.");
+    if (!nextSlug)
+      return setError("Please enter a valid URL slug (e.g. /privacy-policy).");
 
     const duplicateSlug = pages.some(
       (item) => item.slug === nextSlug && item.id !== existing?.id
     );
-    if (duplicateSlug) {
-      setError(`Another page already uses the slug ${nextSlug}.`);
-      return;
-    }
+    if (duplicateSlug)
+      return setError(`Another page already uses the slug ${nextSlug}.`);
 
     const nextStatus: ContentStatus = overrideStatus ?? status;
+    setSaving(true);
     setError(null);
-
-    if (existing) {
-      const updated = updatePage(
-        existing.id,
-        {
+    try {
+      if (existing) {
+        const updated = await updatePage(
+          existing.id,
+          {
+            title: nextTitle,
+            slug: nextSlug,
+            status: nextStatus,
+            placements,
+            effectiveFrom,
+            askReaccept,
+            contentHtml: cleanHtml,
+          },
+          { publishNewVersion }
+        );
+        addActivity({
+          actorName: nextTitle,
+          actorId: existing.id,
+          actionText: publishNewVersion
+            ? `Content published (${updated?.version ?? existing.version})`
+            : "Content draft saved",
+          tone: nextStatus === "Live" ? "green" : "yellow",
+        });
+        onToast(
+          publishNewVersion
+            ? `Published ${nextTitle} (${updated?.version ?? ""})`
+            : `Saved draft for ${nextTitle}`
+        );
+      } else {
+        const created = await createPage({
           title: nextTitle,
           slug: nextSlug,
           status: nextStatus,
@@ -357,54 +356,35 @@ function ContentEditor({
           effectiveFrom,
           askReaccept,
           contentHtml: cleanHtml,
-        },
-        { publishNewVersion }
-      );
-      addActivity({
-        actorName: nextTitle,
-        actorId: existing.id,
-        actionText: publishNewVersion
-          ? `Content published (${updated?.version ?? existing.version})`
-          : "Content draft saved",
-        tone: nextStatus === "Live" ? "green" : "yellow",
-      });
-      onToast(
-        publishNewVersion
-          ? `Published ${nextTitle} (${updated?.version ?? ""})`
-          : `Saved draft for ${nextTitle}`
-      );
-    } else {
-      const created = createPage({
-        title: nextTitle,
-        slug: nextSlug,
-        status: nextStatus,
-        placements,
-        effectiveFrom,
-        askReaccept,
-        contentHtml: cleanHtml,
-      });
-      addActivity({
-        actorName: created.title,
-        actorId: created.id,
-        actionText:
+        });
+        if (!created) {
+          setError("Could not save content page. Please try again.");
+          return;
+        }
+        addActivity({
+          actorName: created.title,
+          actorId: created.id,
+          actionText:
+            nextStatus === "Live"
+              ? `Content page created (${created.version})`
+              : "Content draft created",
+          tone: nextStatus === "Live" ? "green" : "yellow",
+        });
+        onToast(
           nextStatus === "Live"
-            ? `Content page created (${created.version})`
-            : "Content draft created",
-        tone: nextStatus === "Live" ? "green" : "yellow",
-      });
-      onToast(
-        nextStatus === "Live"
-          ? `Published ${created.title}`
-          : `Draft created for ${created.title}`
-      );
+            ? `Published ${created.title}`
+            : `Draft created for ${created.title}`
+        );
+      }
+      navigate("/content");
+    } finally {
+      setSaving(false);
     }
-
-    navigate("/content");
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!existing) return;
-    deletePage(existing.id);
+    await deletePage(existing.id);
     addActivity({
       actorName: existing.title,
       actorId: existing.id,
@@ -416,7 +396,8 @@ function ContentEditor({
     navigate("/content");
   };
 
-  const displayVersion = existing?.version ?? (status === "Live" ? "v1.0" : "v0.1");
+  const displayVersion =
+    existing?.version ?? (status === "Live" ? "v1.0" : "v0.1");
 
   return (
     <div className="cnt-wrap">
@@ -443,9 +424,7 @@ function ContentEditor({
 
       <div className="cnt-editor-header">
         <div className="cnt-editor-title-wrap">
-          <h2 className="cnt-editor-title">
-            {title.trim() || "Untitled page"}
-          </h2>
+          <h2 className="cnt-editor-title">{title.trim() || "Untitled page"}</h2>
           <span
             className={
               status === "Live"
@@ -465,9 +444,8 @@ function ContentEditor({
                 type="button"
                 className={`cnt-seg-btn${readOnly ? " active" : ""}`}
                 onClick={() => {
-                  if (!readOnly && editorRef.current) {
+                  if (!readOnly && editorRef.current)
                     setContentHtml(editorRef.current.innerHTML);
-                  }
                   setReadOnly(true);
                 }}
               >
@@ -487,6 +465,7 @@ function ContentEditor({
             <button
               type="button"
               className="cnt-btn-outline danger"
+              disabled={saving}
               onClick={() => setDeleteOpen(true)}
             >
               Delete
@@ -498,16 +477,22 @@ function ContentEditor({
               <button
                 type="button"
                 className="cnt-btn-outline"
-                onClick={() => handleSave(false, "Draft")}
+                disabled={saving}
+                onClick={() => {
+                  void handleSave(false, "Draft");
+                }}
               >
                 Save draft
               </button>
               <button
                 type="button"
                 className="cnt-btn-primary"
-                onClick={() => handleSave(true, "Live")}
+                disabled={saving}
+                onClick={() => {
+                  void handleSave(true, "Live");
+                }}
               >
-                Publish new version
+                {saving ? "Saving..." : "Publish new version"}
               </button>
             </>
           ) : null}
@@ -517,7 +502,6 @@ function ContentEditor({
       {error ? <p className="cnt-error-text">{error}</p> : null}
 
       <div className="cnt-editor-grid">
-        {/* Left main editor / reader */}
         <div className="cnt-editor-main">
           <div className="cnt-card">
             <div className="cnt-two-col">
@@ -535,9 +519,7 @@ function ContentEditor({
                   onChange={(e) => {
                     const nextVal = e.target.value;
                     setTitle(nextVal);
-                    if (!slugManuallyEdited) {
-                      setSlug(slugifyTitle(nextVal));
-                    }
+                    if (!slugManuallyEdited) setSlug(slugifyTitle(nextVal));
                     setError(null);
                   }}
                 />
@@ -568,7 +550,6 @@ function ContentEditor({
 
             <div className="cnt-field">
               <span className="cnt-label">Content</span>
-
               {readOnly ? (
                 <div
                   className="cnt-read-surface cnt-prose"
@@ -576,7 +557,11 @@ function ContentEditor({
                 />
               ) : (
                 <div className="cnt-rte-box">
-                  <div className="cnt-rte-toolbar" role="toolbar" aria-label="Text formatting">
+                  <div
+                    className="cnt-rte-toolbar"
+                    role="toolbar"
+                    aria-label="Text formatting"
+                  >
                     <button
                       type="button"
                       className="cnt-rte-btn"
@@ -612,9 +597,7 @@ function ContentEditor({
                     >
                       U
                     </button>
-
                     <span className="cnt-rte-sep" aria-hidden="true" />
-
                     <button
                       type="button"
                       className="cnt-rte-btn"
@@ -637,9 +620,7 @@ function ContentEditor({
                     >
                       H3
                     </button>
-
                     <span className="cnt-rte-sep" aria-hidden="true" />
-
                     <button
                       type="button"
                       className="cnt-rte-btn"
@@ -662,9 +643,7 @@ function ContentEditor({
                     >
                       1. List
                     </button>
-
                     <span className="cnt-rte-sep" aria-hidden="true" />
-
                     <button
                       type="button"
                       className="cnt-rte-btn"
@@ -687,9 +666,7 @@ function ContentEditor({
                     >
                       Table
                     </button>
-
                     <span className="cnt-rte-sep" aria-hidden="true" />
-
                     <button
                       type="button"
                       className="cnt-rte-btn"
@@ -749,9 +726,8 @@ function ContentEditor({
                     suppressContentEditableWarning
                     aria-label="Page content editor"
                     onInput={() => {
-                      if (editorRef.current) {
+                      if (editorRef.current)
                         setContentHtml(editorRef.current.innerHTML);
-                      }
                     }}
                   />
                 </div>
@@ -760,11 +736,9 @@ function ContentEditor({
           </div>
         </div>
 
-        {/* Right sidebar cards */}
         <div className="cnt-editor-side">
           <div className="cnt-card">
             <h3 className="cnt-section-title">Page settings</h3>
-
             <div className="cnt-field">
               <label htmlFor="cnt-status" className="cnt-label">
                 Status
@@ -840,12 +814,14 @@ function ContentEditor({
 
           <div className="cnt-card">
             <h3 className="cnt-section-title">Version history</h3>
-
             {existing ? (
               <>
                 <div className="cnt-version-list">
                   {existing.versions.map((ver, idx) => (
-                    <div key={`${ver.version}-${idx}`} className="cnt-version-row">
+                    <div
+                      key={`${ver.version}-${idx}`}
+                      className="cnt-version-row"
+                    >
                       <span className="cnt-version-meta">
                         <strong>{ver.version}</strong> &bull; {ver.dateLabel}
                       </span>
@@ -893,6 +869,7 @@ function ContentEditor({
               <button
                 type="button"
                 className="cnt-btn-outline danger"
+                disabled={saving}
                 onClick={() => setDeleteOpen(true)}
               >
                 Delete page
@@ -906,7 +883,9 @@ function ContentEditor({
         <DeleteModal
           page={existing}
           onCancel={() => setDeleteOpen(false)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void handleConfirmDelete();
+          }}
         />
       ) : null}
     </div>
@@ -922,11 +901,13 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { addActivity } = useMembers();
-  const { pages, deletePage } = useContent();
+  const { pages, loading, error, deletePage } = useContent();
 
   const statusDropdownRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"All" | ContentStatus>("All");
+  const [statusFilter, setStatusFilter] = useState<"All" | ContentStatus>(
+    "All"
+  );
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pendingDelete, setPendingDelete] = useState<ContentPageRecord | null>(
@@ -974,7 +955,8 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
       total: pages.length,
       liveCount: livePages.length,
       draftCount,
-      latestDate: latestLive?.lastUpdatedLabel ?? formatIsoToDisplayDate(getTodayIso()),
+      latestDate:
+        latestLive?.lastUpdatedLabel ?? formatIsoToDisplayDate(getTodayIso()),
       latestSub: latestLive
         ? `${latestLive.title} ${latestLive.version}`
         : "No published page yet",
@@ -1042,7 +1024,9 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
             </svg>
             <span>Content</span>
           </button>
-          <div className="cnt-card">Content page not found.</div>
+          <div className="cnt-card">
+            {loading ? "Loading content page..." : "Content page not found."}
+          </div>
         </div>
       );
     }
@@ -1065,9 +1049,9 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
     filteredPages.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
   const endIndex = Math.min(safePage * PAGE_SIZE, filteredPages.length);
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
-    deletePage(pendingDelete.id);
+    await deletePage(pendingDelete.id);
     addActivity({
       actorName: pendingDelete.title,
       actorId: pendingDelete.id,
@@ -1085,10 +1069,15 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
           Privacy Policy, Terms of Services and other pages members read inside
           the app.
         </p>
-        <span className="cnt-sample-tag">Sample data</span>
+        <span className="cnt-sample-tag">Live data</span>
       </div>
 
-      {/* Acceptance % uses sample figure until backend tracks policy consent */}
+      {error ? (
+        <p className="cnt-error-text" role="alert">
+          {error}
+        </p>
+      ) : null}
+
       <div className="cnt-kpi-grid">
         <div className="cnt-kpi-card">
           <span className="cnt-kpi-label">Pages</span>
@@ -1104,8 +1093,8 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
         </div>
         <div className="cnt-kpi-card">
           <span className="cnt-kpi-label">Accepted latest Terms</span>
-          <span className="cnt-kpi-value">97%</span>
-          <span className="cnt-kpi-sub">378 members yet to accept</span>
+          <span className="cnt-kpi-value">--</span>
+          <span className="cnt-kpi-sub">Consent tracking pending</span>
         </div>
       </div>
 
@@ -1300,7 +1289,9 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
               ) : (
                 <tr>
                   <td colSpan={8} className="cnt-empty-row">
-                    No content pages match your search or selected status.
+                    {loading
+                      ? "Loading content pages..."
+                      : "No content pages match your search or selected status."}
                   </td>
                 </tr>
               )}
@@ -1339,7 +1330,10 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
 
             {buildPagination(safePage, totalPages).map((item, idx) =>
               item === "..." ? (
-                <span key={`cnt-gap-${idx}`} style={{ fontSize: 12, color: "#7d736c", padding: "0 4px" }}>
+                <span
+                  key={`cnt-gap-${idx}`}
+                  style={{ fontSize: 12, color: "#7d736c", padding: "0 4px" }}
+                >
                   ...
                 </span>
               ) : (
@@ -1383,7 +1377,9 @@ export function ContentPages({ mode = "list" }: ContentPagesProps) {
         <DeleteModal
           page={pendingDelete}
           onCancel={() => setPendingDelete(null)}
-          onConfirm={handleConfirmDelete}
+          onConfirm={() => {
+            void handleConfirmDelete();
+          }}
         />
       ) : null}
 
