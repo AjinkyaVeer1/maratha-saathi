@@ -3,7 +3,7 @@ import axios from "axios";
 export const ADMIN_TOKEN_KEY = "ms_admin_token";
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:8787/api";
+  import.meta.env.VITE_API_BASE_URL || "/api";
 
 let onUnauthorized: (() => void) | null = null;
 

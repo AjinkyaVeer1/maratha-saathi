@@ -193,33 +193,39 @@ function buildPagination(
 }
 
 function buildPaymentRows(members: MemberRecord[]): PaymentRow[] {
+  const safeMembers = Array.isArray(members) ? members : [];
   const rows: PaymentRow[] = [];
   let invCounter = 1;
 
-  members.forEach((member) => {
-    member.subscriptions.forEach((sub) => {
+  safeMembers.forEach((member) => {
+    const subs = Array.isArray(member?.subscriptions)
+      ? member.subscriptions
+      : [];
+    subs.forEach((sub, idx) => {
+      const plan: PaidPlan = sub?.plan === "Silver" ? "Silver" : "Gold";
       const amountValue =
-        parseAmountValue(sub.amount) || (sub.plan === "Gold" ? 1490 : 990);
-      const baseTs = parseTimestamp(sub.started);
+        parseAmountValue(String(sub?.amount ?? "")) ||
+        (plan === "Gold" ? 1490 : 990);
+      const baseTs = parseTimestamp(String(sub?.started ?? ""));
       const withTimeTs = baseTs + 12 * 60 * 60 * 1000 + 15 * 60 * 1000;
       const invoiceNo = `INV-${String(invCounter).padStart(5, "0")}`;
       invCounter += 1;
 
       rows.push({
-        id: `ctx-pay-${member.id}-${sub.id}`,
+        id: `ctx-pay-${member.id}-${sub?.id ?? idx}`,
         invoiceNo,
         memberId: member.id,
-        name: member.name,
-        mobile: member.personal.mobile,
-        email: member.personal.email,
-        city: member.city,
+        name: String(member.name ?? ""),
+        mobile: String(member.personal?.mobile ?? ""),
+        email: String(member.personal?.email ?? ""),
+        city: String(member.city ?? ""),
         amountValue,
         amountLabel: formatInr(amountValue),
         dateLabel: formatDateTimeLabel(withTimeTs),
         timestamp: withTimeTs,
-        method: sub.method,
-        upiReference: sub.upiReference,
-        plan: sub.plan,
+        method: String(sub?.method ?? "UPI"),
+        upiReference: String(sub?.upiReference ?? "--"),
+        plan,
         status: "Success",
       });
     });
@@ -357,6 +363,7 @@ function InlineDropdown({
 export function Payments() {
   const navigate = useNavigate();
   const { members } = useMembers();
+  const safeMembers = Array.isArray(members) ? members : [];
   const filterRowRef = useRef<HTMLDivElement | null>(null);
 
   const [searchInput, setSearchInput] = useState("");
@@ -400,11 +407,11 @@ export function Payments() {
   }, [toast]);
 
   const memberIds = useMemo(
-    () => new Set(members.map((member) => member.id)),
-    [members]
+    () => new Set(safeMembers.map((member) => member.id)),
+    [safeMembers]
   );
 
-  const allRows = useMemo(() => buildPaymentRows(members), [members]);
+  const allRows = useMemo(() => buildPaymentRows(safeMembers), [safeMembers]);
 
   const filteredRows = useMemo(() => {
     const query = appliedQuery.trim().toLowerCase();

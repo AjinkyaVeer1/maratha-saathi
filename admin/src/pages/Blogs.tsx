@@ -251,6 +251,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
   const navigate = useNavigate();
   const { addActivity } = useMembers();
   const { posts, createPost, updatePost, deletePost } = useBlogs();
+  const safePosts = Array.isArray(posts) ? posts : [];
 
   const editorRef = useRef<HTMLDivElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
@@ -290,9 +291,11 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
   );
   const [coverGradient] = useState<string>(
     existing?.coverGradient ??
-      DEFAULT_COVER_GRADIENTS[posts.length % DEFAULT_COVER_GRADIENTS.length]
+      DEFAULT_COVER_GRADIENTS[safePosts.length % DEFAULT_COVER_GRADIENTS.length]
   );
-  const [tags, setTags] = useState<string[]>(existing ? [...existing.tags] : []);
+  const [tags, setTags] = useState<string[]>(
+    Array.isArray(existing?.tags) ? [...existing.tags] : []
+  );
   const [tagInputOpen, setTagInputOpen] = useState(false);
   const [newTag, setNewTag] = useState("");
   const [showInHomeFeed, setShowInHomeFeed] = useState(
@@ -399,7 +402,7 @@ function BlogEditor({ existing, initialReadOnly, onToast }: BlogEditorProps) {
     if (!nextSlug)
       return setError("Please enter a valid URL slug (e.g. /blog/my-post).");
 
-    const duplicate = posts.some(
+    const duplicate = safePosts.some(
       (item) => item.slug === nextSlug && item.id !== existing?.id
     );
     if (duplicate)
@@ -1155,6 +1158,7 @@ export function Blogs({ mode = "list" }: BlogsProps) {
   const navigate = useNavigate();
   const { addActivity } = useMembers();
   const { posts, loading, error, deletePost } = useBlogs();
+  const safePosts = Array.isArray(posts) ? posts : [];
 
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1207,19 +1211,20 @@ export function Blogs({ mode = "list" }: BlogsProps) {
     let totalViews = 0;
     let nextScheduledDate = "";
 
-    posts.forEach((post) => {
-      totalViews += post.views30d;
-      if (post.status === "Published") {
+    safePosts.forEach((post) => {
+      const views = Number(post?.views30d ?? 0);
+      totalViews += Number.isFinite(views) ? views : 0;
+      const pubDate = String(post?.publishDate ?? "");
+      if (post?.status === "Published") {
         published += 1;
-        if (post.publishDate.startsWith(currentMonthPrefix))
-          publishedThisMonth += 1;
-      } else if (post.status === "Scheduled") {
+        if (pubDate.startsWith(currentMonthPrefix)) publishedThisMonth += 1;
+      } else if (post?.status === "Scheduled") {
         scheduled += 1;
         if (
-          post.publishDate &&
-          (!nextScheduledDate || post.publishDate < nextScheduledDate)
+          pubDate &&
+          (!nextScheduledDate || pubDate < nextScheduledDate)
         ) {
-          nextScheduledDate = post.publishDate;
+          nextScheduledDate = pubDate;
         }
       } else {
         drafts += 1;
@@ -1227,7 +1232,7 @@ export function Blogs({ mode = "list" }: BlogsProps) {
     });
 
     return {
-      All: posts.length,
+      All: safePosts.length,
       Published: published,
       Scheduled: scheduled,
       Draft: drafts,
@@ -1237,25 +1242,26 @@ export function Blogs({ mode = "list" }: BlogsProps) {
         ? `Goes live ${formatBlogDateDisplay(nextScheduledDate)}`
         : "None scheduled",
     };
-  }, [posts]);
+  }, [safePosts]);
 
   const filteredPosts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return posts.filter((post) => {
-      if (activeTab !== "All" && post.status !== activeTab) return false;
-      if (categoryFilter !== "All" && post.category !== categoryFilter)
+    return safePosts.filter((post) => {
+      if (activeTab !== "All" && post?.status !== activeTab) return false;
+      if (categoryFilter !== "All" && post?.category !== categoryFilter)
         return false;
-      if (authorFilter !== "All" && post.author !== authorFilter) return false;
+      if (authorFilter !== "All" && post?.author !== authorFilter) return false;
       if (query) {
+        const tags = Array.isArray(post?.tags) ? post.tags : [];
         const match =
-          post.title.toLowerCase().includes(query) ||
-          post.slug.toLowerCase().includes(query) ||
-          post.tags.some((tag) => tag.toLowerCase().includes(query));
+          String(post?.title ?? "").toLowerCase().includes(query) ||
+          String(post?.slug ?? "").toLowerCase().includes(query) ||
+          tags.some((tag) => String(tag ?? "").toLowerCase().includes(query));
         if (!match) return false;
       }
       return true;
     });
-  }, [posts, activeTab, categoryFilter, authorFilter, searchQuery]);
+  }, [safePosts, activeTab, categoryFilter, authorFilter, searchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredPosts.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -1279,7 +1285,7 @@ export function Blogs({ mode = "list" }: BlogsProps) {
   }
 
   if (mode === "detail" || postId) {
-    const selected = posts.find((item) => item.id === postId);
+    const selected = safePosts.find((item) => item.id === postId);
     if (!selected) {
       return (
         <div className="blg-wrap">
@@ -1546,8 +1552,8 @@ export function Blogs({ mode = "list" }: BlogsProps) {
                     </td>
                     <td>{post.publishDateLabel}</td>
                     <td>
-                      {post.views30d > 0
-                        ? post.views30d.toLocaleString("en-IN")
+                      {(post.views30d ?? 0) > 0
+                        ? (post.views30d ?? 0).toLocaleString("en-IN")
                         : "-"}
                     </td>
                     <td>

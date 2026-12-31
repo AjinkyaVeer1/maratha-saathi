@@ -1,3 +1,79 @@
+/* Page wrapper & heading */
+.ms-page,
+.ms-members-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ms-page-header,
+.ms-members-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ms-page-title,
+.ms-members-count {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #181310;
+  letter-spacing: -0.02em;
+}
+
+/* Search bar */
+.ms-search-wrap,
+.ms-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 340px;
+  height: 40px;
+  background: #ffffff;
+  border: 1px solid #dfd6cf;
+  border-radius: 10px;
+  padding: 0 12px;
+  gap: 8px;
+}
+
+.ms-search-wrap:focus-within,
+.ms-search-box:focus-within {
+  border-color: #ff6b1a;
+}
+
+.ms-search-input,
+.ms-search-box input,
+.ms-search-wrap input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  color: #1f1916;
+  font-family: inherit;
+}
+
+.ms-search-btn,
+.ms-search-box button,
+.ms-search-wrap button {
+  border: none;
+  background: transparent;
+  color: #5c534d;
+  cursor: pointer;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Filter row & buttons */
 .ms-filter-row {
   display: flex;
   flex-wrap: wrap;
@@ -5,6 +81,66 @@
   gap: 10px;
 }
 
+.ms-filter-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #2c2520;
+  margin-right: 2px;
+}
+
+.ms-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+  white-space: nowrap;
+}
+
+.ms-btn:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.ms-btn-primary,
+.ms-apply-btn {
+  background: #ff6b1a;
+  color: #ffffff;
+  border-color: #ff6b1a;
+}
+
+.ms-btn-soft,
+.ms-reset-btn {
+  background: #fff1e8;
+  color: #c44e0e;
+  border-color: #f6d5c0;
+}
+
+.ms-btn-view,
+.ms-view-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: none;
+  background: #ff6b1a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ms-btn-view:hover,
+.ms-view-btn:hover {
+  opacity: 0.9;
+}
+
+/* Custom FilterDropdown */
 .ms-dropdown {
   position: relative;
   display: inline-block;
@@ -93,6 +229,109 @@
   font-weight: 600;
 }
 
+/* DataTable */
+.ms-table-card {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #eee7e1;
+  border-radius: 14px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.ms-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ms-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 820px;
+}
+
+.ms-table thead th {
+  text-align: left;
+  padding: 13px 16px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1f1916;
+  background: #fcfaf8;
+  border-bottom: 1px solid #efe8e2;
+  white-space: nowrap;
+}
+
+.ms-table tbody td {
+  padding: 13px 16px;
+  font-size: 13px;
+  color: #3a322d;
+  border-bottom: 1px solid #f5f0ec;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.ms-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.ms-table tbody tr:hover td {
+  background: #fdfaf8;
+}
+
+.ms-table-empty {
+  text-align: center !important;
+  padding: 32px 16px !important;
+  color: #7d736c;
+}
+
+/* Status & Plan Badges */
+.ms-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.ms-badge-gold {
+  background: #fdf4dc;
+  color: #a16207;
+}
+
+.ms-badge-silver {
+  background: #f3eef7;
+  color: #6b557e;
+}
+
+.ms-badge-free {
+  background: #f2efed;
+  color: #5a524d;
+}
+
+.ms-badge-green,
+.ms-badge-verified {
+  background: #e8f8ee;
+  color: #15803d;
+}
+
+.ms-badge-amber,
+.ms-badge-pending {
+  background: #fef4dd;
+  color: #b47408;
+}
+
+.ms-badge-red,
+.ms-badge-not-submitted {
+  background: #fdecec;
+  color: #dc2626;
+}
+
+/* Pagination */
 .ms-pagination-bar {
   display: flex;
   align-items: center;

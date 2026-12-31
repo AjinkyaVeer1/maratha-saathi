@@ -108,12 +108,12 @@ interface MembersContextValue {
   togglePhotoVisibility: (memberId: string, photoId: string) => Promise<void>;
   updateMemberProfile: (
     memberId: string,
-    updates: MemberProfileUpdate
+    updates: MemberProfileUpdate,
   ) => Promise<void>;
   updateVerificationStatus: (
     memberId: string,
     status: VerificationStatus,
-    reason?: string
+    reason?: string,
   ) => Promise<void>;
   updateReportStatus: (reportId: string, status: ReportStatus) => Promise<void>;
   addTeamMember: (input: TeamMemberInput) => Promise<TeamMemberRecord | null>;
@@ -137,7 +137,7 @@ function formatNowTimestamp(): string {
 
 function normalizeActivity(
   raw: Record<string, unknown>,
-  index: number
+  index: number,
 ): ActivityFeedItem {
   const toneRaw = String(raw.tone ?? "orange");
   const tone: ActivityTone =
@@ -165,7 +165,7 @@ function normalizeActivity(
 
 function normalizeReport(
   raw: Record<string, unknown>,
-  index: number
+  index: number,
 ): ReportRecord {
   const priorityRaw = String(raw.priority ?? "Medium");
   const priority: ReportPriority =
@@ -191,13 +191,11 @@ function normalizeReport(
 
 function normalizeTeamMember(
   raw: Record<string, unknown>,
-  index: number
+  index: number,
 ): TeamMemberRecord {
   const roleRaw = String(raw.role ?? "Support");
   const role: TeamRole =
-    roleRaw === "Super Admin" ||
-    roleRaw === "Admin" ||
-    roleRaw === "Finance"
+    roleRaw === "Super Admin" || roleRaw === "Admin" || roleRaw === "Finance"
       ? roleRaw
       : "Support";
 
@@ -248,13 +246,22 @@ export function MembersProvider({ children }: { children: ReactNode }) {
         ]);
 
       if (membersRes.status === "fulfilled") {
-        setMembers(
-          (membersRes.value.members ?? []) as unknown as MemberRecord[]
-        );
+        const normalized = (membersRes.value.members ?? []).map((raw) => ({
+          ...raw,
+          profileCompletion: Number(
+            raw.profileCompletion ?? raw.profile_completion ?? 0,
+          ),
+          managedBy: String(raw.managedBy ?? raw.managed_by ?? "Self"),
+          subCaste: String(raw.subCaste ?? raw.sub_caste ?? "—"),
+          joinedDate: String(
+            raw.joinedDate ?? raw.joined_date ?? raw.created_at ?? "—",
+          ),
+        })) as unknown as MemberRecord[];
+        setMembers(normalized);
       }
       if (activitiesRes.status === "fulfilled") {
         setActivities(
-          (activitiesRes.value.activity ?? []).map(normalizeActivity)
+          (activitiesRes.value.activity ?? []).map(normalizeActivity),
         );
       }
       if (reportsRes.status === "fulfilled") {
@@ -289,7 +296,7 @@ export function MembersProvider({ children }: { children: ReactNode }) {
   };
 
   const toggleMemberSuspension = async (
-    memberId: string
+    memberId: string,
   ): Promise<AccountStatus | null> => {
     const target = members.find((member) => member.id === memberId);
     if (!target) return null;
@@ -301,8 +308,8 @@ export function MembersProvider({ children }: { children: ReactNode }) {
       prev.map((member) =>
         member.id === memberId
           ? { ...member, accountStatus: nextStatus }
-          : member
-      )
+          : member,
+      ),
     );
 
     try {
@@ -312,8 +319,8 @@ export function MembersProvider({ children }: { children: ReactNode }) {
         prev.map((member) =>
           member.id === memberId
             ? { ...member, accountStatus: target.accountStatus }
-            : member
-        )
+            : member,
+        ),
       );
       setError(getApiErrorMessage(err, "Could not update member status."));
       return null;
@@ -348,10 +355,10 @@ export function MembersProvider({ children }: { children: ReactNode }) {
               photos: member.photos.map((photo) =>
                 photo.id === photoId
                   ? { ...photo, visible: nextVisible }
-                  : photo
+                  : photo,
               ),
-            }
-      )
+            },
+      ),
     );
 
     try {
@@ -368,10 +375,10 @@ export function MembersProvider({ children }: { children: ReactNode }) {
                 photos: member.photos.map((photo) =>
                   photo.id === photoId
                     ? { ...photo, visible: targetPhoto.visible }
-                    : photo
+                    : photo,
                 ),
-              }
-        )
+              },
+        ),
       );
       setError(getApiErrorMessage(err, "Could not update photo visibility."));
       return;
@@ -389,7 +396,7 @@ export function MembersProvider({ children }: { children: ReactNode }) {
 
   const updateMemberProfile = async (
     memberId: string,
-    updates: MemberProfileUpdate
+    updates: MemberProfileUpdate,
   ) => {
     const target = members.find((member) => member.id === memberId);
     if (!target) return;
@@ -419,15 +426,15 @@ export function MembersProvider({ children }: { children: ReactNode }) {
                 education: updates.education,
                 profession: updates.profession,
               },
-            }
-      )
+            },
+      ),
     );
 
     try {
       await apiClient.patch(`/admin/members/${memberId}`, updates);
     } catch (err) {
       setMembers((prev) =>
-        prev.map((member) => (member.id === memberId ? target : member))
+        prev.map((member) => (member.id === memberId ? target : member)),
       );
       setError(getApiErrorMessage(err, "Could not update member profile."));
       return;
@@ -444,7 +451,7 @@ export function MembersProvider({ children }: { children: ReactNode }) {
   const updateVerificationStatus = async (
     memberId: string,
     status: VerificationStatus,
-    reason?: string
+    reason?: string,
   ) => {
     const target = members.find((member) => member.id === memberId);
     if (!target || target.verificationStatus === status) return;
@@ -453,8 +460,8 @@ export function MembersProvider({ children }: { children: ReactNode }) {
       prev.map((member) =>
         member.id === memberId
           ? { ...member, verificationStatus: status }
-          : member
-      )
+          : member,
+      ),
     );
 
     try {
@@ -465,11 +472,11 @@ export function MembersProvider({ children }: { children: ReactNode }) {
         prev.map((member) =>
           member.id === memberId
             ? { ...member, verificationStatus: target.verificationStatus }
-            : member
-        )
+            : member,
+        ),
       );
       setError(
-        getApiErrorMessage(err, "Could not update verification status.")
+        getApiErrorMessage(err, "Could not update verification status."),
       );
       return;
     }
@@ -497,21 +504,21 @@ export function MembersProvider({ children }: { children: ReactNode }) {
     if (!targetReport || targetReport.status === status) return;
 
     setReports((prev) =>
-      prev.map((item) => (item.id === reportId ? { ...item, status } : item))
+      prev.map((item) => (item.id === reportId ? { ...item, status } : item)),
     );
 
     try {
       await adminApi.updateReport(reportId, status);
     } catch (err) {
       setReports((prev) =>
-        prev.map((item) => (item.id === reportId ? targetReport : item))
+        prev.map((item) => (item.id === reportId ? targetReport : item)),
       );
       setError(getApiErrorMessage(err, "Could not update report status."));
       return;
     }
 
     const targetMember = members.find(
-      (member) => member.id === targetReport.memberId
+      (member) => member.id === targetReport.memberId,
     );
     addActivity({
       actorName: targetMember?.name ?? "Member",
@@ -527,7 +534,7 @@ export function MembersProvider({ children }: { children: ReactNode }) {
   };
 
   const addTeamMember = async (
-    input: TeamMemberInput
+    input: TeamMemberInput,
   ): Promise<TeamMemberRecord | null> => {
     try {
       const createdRes = await adminApi.createTeamMember({
@@ -585,8 +592,8 @@ export function MembersProvider({ children }: { children: ReactNode }) {
                 role: input.role,
                 permissions: { ...input.permissions },
               }
-            : member
-        )
+            : member,
+        ),
       );
       addActivity({
         actorName: input.name.trim(),
@@ -600,7 +607,7 @@ export function MembersProvider({ children }: { children: ReactNode }) {
   };
 
   const toggleTeamMemberStatus = async (
-    teamId: string
+    teamId: string,
   ): Promise<TeamStatus | null> => {
     const target = teamMembers.find((member) => member.id === teamId);
     if (!target) return null;
@@ -612,8 +619,8 @@ export function MembersProvider({ children }: { children: ReactNode }) {
       await adminApi.updateTeamMember(teamId, { status: nextStatus });
       setTeamMembers((prev) =>
         prev.map((member) =>
-          member.id === teamId ? { ...member, status: nextStatus } : member
-        )
+          member.id === teamId ? { ...member, status: nextStatus } : member,
+        ),
       );
       addActivity({
         actorName: target.name,

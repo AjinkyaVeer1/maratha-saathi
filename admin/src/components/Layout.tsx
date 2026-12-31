@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ChevronDown, LogOut, Menu } from "lucide-react";
+import { RouteErrorBoundary } from "./RouteErrorBoundary";
 import { NAV_ITEMS, Sidebar } from "./Sidebar";
 
 function getInitials(name: string): string {
@@ -121,7 +122,9 @@ export function Layout() {
         </header>
 
         <main className="admin-content">
-          <Outlet />
+          <RouteErrorBoundary resetKey={location.pathname}>
+            <Outlet />
+          </RouteErrorBoundary>
         </main>
       </div>
     </div>

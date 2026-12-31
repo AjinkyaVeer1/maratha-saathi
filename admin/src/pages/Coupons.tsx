@@ -121,6 +121,7 @@ function CouponEditor({
     toggleCouponStatus,
     deleteCoupon,
   } = useCoupons();
+  const safeCoupons = Array.isArray(coupons) ? coupons : [];
 
   const [readOnly, setReadOnly] = useState(
     existing ? initialReadOnly : false
@@ -145,7 +146,9 @@ function CouponEditor({
     existing ? String(existing.minPlanPrice) : "990"
   );
   const [appliesTo, setAppliesTo] = useState<CouponPlan[]>(
-    existing ? [...existing.appliesTo] : ["Silver", "Gold"]
+    Array.isArray(existing?.appliesTo)
+      ? [...existing.appliesTo]
+      : ["Silver", "Gold"]
   );
   const [totalUsesLimit, setTotalUsesLimit] = useState(
     existing?.totalUsesLimit !== null && existing?.totalUsesLimit !== undefined
@@ -210,7 +213,7 @@ function CouponEditor({
     if (!/^[A-Z0-9]{3,20}$/.test(cleanCode)) {
       return setError("Coupon code must be 3–20 letters or numbers only.");
     }
-    const duplicate = coupons.some(
+    const duplicate = safeCoupons.some(
       (item) => item.code === cleanCode && item.id !== existing?.id
     );
     if (duplicate) return setError(`Coupon code ${cleanCode} already exists.`);
@@ -350,6 +353,9 @@ function CouponEditor({
   };
 
   const displayStatus: CouponStatus = existing?.status ?? deriveStatus(false);
+  const redemptions = Array.isArray(existing?.redemptions)
+    ? existing.redemptions
+    : [];
 
   return (
     <div className="cpn-wrap">
@@ -791,15 +797,15 @@ function CouponEditor({
               <div className="cpn-section-head">
                 <h3 className="cpn-section-title">Redemptions</h3>
                 <span className="cpn-section-meta">
-                  {existing.used.toLocaleString("en-IN")} of{" "}
+                  {(existing.used ?? 0).toLocaleString("en-IN")} of{" "}
                   {existing.totalUsesLimit === null
                     ? "unlimited"
-                    : existing.totalUsesLimit.toLocaleString("en-IN")}{" "}
+                    : (existing.totalUsesLimit ?? 0).toLocaleString("en-IN")}{" "}
                   used
                 </span>
               </div>
 
-              {existing.redemptions.length > 0 ? (
+              {redemptions.length > 0 ? (
                 <table className="cpn-redemption-table">
                   <thead>
                     <tr>
@@ -811,7 +817,7 @@ function CouponEditor({
                     </tr>
                   </thead>
                   <tbody>
-                    {existing.redemptions.map((entry) => (
+                    {redemptions.map((entry) => (
                       <tr key={entry.id}>
                         <td>
                           <span className="cpn-member-cell">
@@ -978,6 +984,7 @@ export function Coupons({ mode = "list" }: CouponsProps) {
   const navigate = useNavigate();
   const { addActivity } = useMembers();
   const { coupons, loading, error, deleteCoupon } = useCoupons();
+  const safeCoupons = Array.isArray(coupons) ? coupons : [];
 
   const planDropdownRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1027,21 +1034,22 @@ export function Coupons({ mode = "list" }: CouponsProps) {
     let discountGiven = 0;
     let revenueEarned = 0;
 
-    coupons.forEach((item) => {
-      if (item.status === "Active") {
+    safeCoupons.forEach((item) => {
+      if (item?.status === "Active") {
         active += 1;
-        if (isExpiringWithin7Days(item.endDate)) expiringSoon += 1;
-      } else if (item.status === "Scheduled") scheduled += 1;
-      else if (item.status === "Expired") expired += 1;
+        if (isExpiringWithin7Days(String(item?.endDate ?? "")))
+          expiringSoon += 1;
+      } else if (item?.status === "Scheduled") scheduled += 1;
+      else if (item?.status === "Expired") expired += 1;
       else draft += 1;
 
-      redemptions30d += item.redemptions30d;
-      discountGiven += item.discountGiven;
-      revenueEarned += item.revenueEarned;
+      redemptions30d += Number(item?.redemptions30d ?? 0) || 0;
+      discountGiven += Number(item?.discountGiven ?? 0) || 0;
+      revenueEarned += Number(item?.revenueEarned ?? 0) || 0;
     });
 
     return {
-      All: coupons.length,
+      All: safeCoupons.length,
       Active: active,
       Scheduled: scheduled,
       Expired: expired,
@@ -1051,23 +1059,23 @@ export function Coupons({ mode = "list" }: CouponsProps) {
       discountGiven,
       revenueEarned,
     };
-  }, [coupons]);
+  }, [safeCoupons]);
 
   const filteredCoupons = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return coupons.filter((item) => {
-      if (activeTab !== "All" && item.status !== activeTab) return false;
-      if (planFilter !== "All" && !item.appliesTo.includes(planFilter))
-        return false;
+    return safeCoupons.filter((item) => {
+      if (activeTab !== "All" && item?.status !== activeTab) return false;
+      const appliesTo = Array.isArray(item?.appliesTo) ? item.appliesTo : [];
+      if (planFilter !== "All" && !appliesTo.includes(planFilter)) return false;
       if (query) {
         const match =
-          item.code.toLowerCase().includes(query) ||
-          item.description.toLowerCase().includes(query);
+          String(item?.code ?? "").toLowerCase().includes(query) ||
+          String(item?.description ?? "").toLowerCase().includes(query);
         if (!match) return false;
       }
       return true;
     });
-  }, [coupons, activeTab, planFilter, searchQuery]);
+  }, [safeCoupons, activeTab, planFilter, searchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredCoupons.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -1091,7 +1099,7 @@ export function Coupons({ mode = "list" }: CouponsProps) {
   }
 
   if (mode === "detail" || couponId) {
-    const selected = coupons.find((item) => item.id === couponId);
+    const selected = safeCoupons.find((item) => item.id === couponId);
     if (!selected) {
       return (
         <div className="cpn-wrap">
@@ -1357,75 +1365,85 @@ export function Coupons({ mode = "list" }: CouponsProps) {
             </thead>
             <tbody>
               {pagedRows.length > 0 ? (
-                pagedRows.map((coupon) => (
-                  <tr key={coupon.id}>
-                    <td>
-                      <span className="cpn-code-chip" title={coupon.code}>
-                        {coupon.code}
-                      </span>
-                    </td>
-                    <td>{coupon.description}</td>
-                    <td>
-                      {formatCouponDiscountSummary(
-                        coupon.discountType,
-                        coupon.discountValue,
-                        coupon.maxDiscount
-                      )}
-                    </td>
-                    <td>
-                      <div className="cpn-plan-stack">
-                        {coupon.appliesTo.map((plan) => (
-                          <span
-                            key={`${coupon.id}-${plan}`}
-                            className={getPlanBadgeClass(plan)}
+                pagedRows.map((coupon) => {
+                  const appliesTo = Array.isArray(coupon?.appliesTo)
+                    ? coupon.appliesTo
+                    : [];
+                  return (
+                    <tr key={coupon.id}>
+                      <td>
+                        <span className="cpn-code-chip" title={coupon.code}>
+                          {coupon.code}
+                        </span>
+                      </td>
+                      <td>{coupon.description}</td>
+                      <td>
+                        {formatCouponDiscountSummary(
+                          coupon.discountType,
+                          coupon.discountValue,
+                          coupon.maxDiscount
+                        )}
+                      </td>
+                      <td>
+                        <div className="cpn-plan-stack">
+                          {appliesTo.map((plan) => (
+                            <span
+                              key={`${coupon.id}-${plan}`}
+                              className={getPlanBadgeClass(plan)}
+                            >
+                              {plan}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td>
+                        {formatUsage(
+                          coupon.used ?? 0,
+                          coupon.totalUsesLimit ?? null
+                        )}
+                      </td>
+                      <td>
+                        {formatCouponValidity(
+                          coupon.startDate ?? "",
+                          coupon.endDate ?? "",
+                          coupon.status
+                        )}
+                      </td>
+                      <td>
+                        <span className={getStatusBadgeClass(coupon.status)}>
+                          {coupon.status}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="cpn-actions-cell">
+                          <button
+                            type="button"
+                            className="cpn-action-btn"
+                            onClick={() =>
+                              navigate(`/coupons/${coupon.id}?view=read`)
+                            }
                           >
-                            {plan}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td>{formatUsage(coupon.used, coupon.totalUsesLimit)}</td>
-                    <td>
-                      {formatCouponValidity(
-                        coupon.startDate,
-                        coupon.endDate,
-                        coupon.status
-                      )}
-                    </td>
-                    <td>
-                      <span className={getStatusBadgeClass(coupon.status)}>
-                        {coupon.status}
-                      </span>
-                    </td>
-                    <td>
-                      <div className="cpn-actions-cell">
-                        <button
-                          type="button"
-                          className="cpn-action-btn"
-                          onClick={() =>
-                            navigate(`/coupons/${coupon.id}?view=read`)
-                          }
-                        >
-                          View
-                        </button>
-                        <button
-                          type="button"
-                          className="cpn-action-btn"
-                          onClick={() => navigate(`/coupons/${coupon.id}`)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="cpn-action-btn danger"
-                          onClick={() => setPendingDelete(coupon)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            className="cpn-action-btn"
+                            onClick={() => navigate(`/coupons/${coupon.id}`)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="cpn-action-btn danger"
+                            onClick={() => setPendingDelete(coupon)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               ) : (
                 <tr>
                   <td colSpan={8} className="cpn-empty-row">

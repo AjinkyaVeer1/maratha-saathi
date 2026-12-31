@@ -132,6 +132,7 @@ function InlineDropdown({
 export function Subscriptions() {
   const navigate = useNavigate();
   const { members } = useMembers();
+  const safeMembers = Array.isArray(members) ? members : [];
   const filterRowRef = useRef<HTMLDivElement | null>(null);
 
   const [searchInput, setSearchInput] = useState("");
@@ -165,24 +166,37 @@ export function Subscriptions() {
 
   const allRows = useMemo<SubscriptionRow[]>(() => {
     const rows: SubscriptionRow[] = [];
-    members.forEach((member) => {
-      if (member.subscriptions.length > 0) {
-        member.subscriptions.forEach((sub) => {
+    safeMembers.forEach((member) => {
+      const subs = Array.isArray(member?.subscriptions)
+        ? member.subscriptions
+        : [];
+      const fallbackJoined = String(
+        member?.joined ??
+          (member as unknown as Record<string, unknown>)?.joinedDate ??
+          "--"
+      );
+
+      if (subs.length > 0) {
+        subs.forEach((sub, idx) => {
           rows.push({
-            rowKey: `${member.id}-${sub.id}`,
+            rowKey: `${member.id}-${sub?.id ?? idx}`,
             memberId: member.id,
             userId: member.id,
-            name: member.name,
-            age: member.age,
-            gender: member.gender,
-            managedBy: member.managedBy,
-            amount: sub.amount,
-            method: sub.method,
-            upiReference: sub.upiReference,
-            started: sub.started,
-            ends: sub.ends,
-            plan: sub.plan,
-            status: sub.status,
+            name: String(member.name ?? ""),
+            age: Number(member.age ?? 0),
+            gender: (member.gender === "Female"
+              ? "Female"
+              : "Male") as GenderType,
+            managedBy: (member.managedBy === "Family"
+              ? "Family"
+              : "Self") as ManagedByType,
+            amount: String(sub?.amount ?? "--"),
+            method: String(sub?.method ?? "--"),
+            upiReference: String(sub?.upiReference ?? "--"),
+            started: String(sub?.started ?? fallbackJoined),
+            ends: String(sub?.ends ?? "--"),
+            plan: (sub?.plan ?? member.plan ?? "Free") as PlanType,
+            status: sub?.status === "Expired" ? "Expired" : "Active",
           });
         });
       } else {
@@ -190,22 +204,24 @@ export function Subscriptions() {
           rowKey: `${member.id}-free`,
           memberId: member.id,
           userId: member.id,
-          name: member.name,
-          age: member.age,
-          gender: member.gender,
-          managedBy: member.managedBy,
+          name: String(member.name ?? ""),
+          age: Number(member.age ?? 0),
+          gender: (member.gender === "Female" ? "Female" : "Male") as GenderType,
+          managedBy: (member.managedBy === "Family"
+            ? "Family"
+            : "Self") as ManagedByType,
           amount: "--",
           method: "--",
           upiReference: "--",
-          started: member.joined,
+          started: fallbackJoined,
           ends: "--",
-          plan: member.plan,
+          plan: (member.plan ?? "Free") as PlanType,
           status: member.accountStatus === "Suspended" ? "Expired" : "Active",
         });
       }
     });
     return rows;
-  }, [members]);
+  }, [safeMembers]);
 
   const filteredRows = useMemo(() => {
     const query = appliedQuery.trim().toLowerCase();

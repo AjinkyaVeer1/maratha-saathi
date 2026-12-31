@@ -15,7 +15,6 @@ import type {
   RequestCategory,
   VerificationStatus,
 } from "../types/member";
-import "./MemberDetail.css";
 
 interface MemberReportRecord {
   id: string;
@@ -364,6 +363,18 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
     updateReportStatus,
   } = useMembers();
 
+  const personal = member.personal ?? {};
+  const address = member.address ?? {};
+  const family = member.family ?? {};
+  const educationProfession = member.educationProfession ?? {};
+  const expectations = member.expectations ?? {};
+  const photos = Array.isArray(member.photos) ? member.photos : [];
+  const subscriptions = Array.isArray(member.subscriptions)
+    ? member.subscriptions
+    : [];
+  const requests = Array.isArray(member.requests) ? member.requests : [];
+  const requestTotals = member.requestTotals ?? {};
+
   const [activeTab, setActiveTab] = useState<MainTabKey>("personal");
   const [requestTab, setRequestTab] = useState<RequestCategory>("Accepted");
   const [requestPage, setRequestPage] = useState(1);
@@ -383,14 +394,14 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
   const [suspendReason, setSuspendReason] = useState("");
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editForm, setEditForm] = useState({
-    name: member.name,
-    age: String(member.age),
-    city: member.city,
-    mobile: member.personal.mobile,
-    email: member.personal.email,
-    education: member.educationProfession.education,
-    profession: member.educationProfession.profession,
-    about: member.about,
+    name: member.name ?? "",
+    age: String(member.age ?? ""),
+    city: member.city ?? "",
+    mobile: personal.mobile ?? "",
+    email: personal.email ?? "",
+    education: educationProfession.education ?? "",
+    profession: educationProfession.profession ?? "",
+    about: member.about ?? "",
   });
 
   const [toast, setToast] = useState<string | null>(null);
@@ -401,9 +412,14 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const safeReports = Array.isArray(contextReports) ? contextReports : [];
+  const safeActivities = Array.isArray(contextActivities)
+    ? contextActivities
+    : [];
+
   const memberReports = useMemo<MemberReportRecord[]>(
     () =>
-      contextReports
+      safeReports
         .filter((rep) => rep.memberId === member.id)
         .map((rep) => ({
           id: rep.id,
@@ -413,12 +429,12 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
           priority: rep.priority,
           status: rep.status === "Escalated" ? "Escalated" : rep.status,
         })),
-    [contextReports, member.id]
+    [safeReports, member.id]
   );
 
   const activityLog = useMemo<MemberActivityItem[]>(
     () =>
-      contextActivities
+      safeActivities
         .filter(
           (act) => act.actorId === member.id || act.targetId === member.id
         )
@@ -430,14 +446,16 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
           timestamp: act.timestamp,
           tone: act.tone,
         })),
-    [contextActivities, member.id]
+    [safeActivities, member.id]
   );
 
-  const verificationBadge = getVerificationBadge(member.verificationStatus);
+  const verificationBadge = getVerificationBadge(
+    member.verificationStatus ?? "Not Submitted"
+  );
 
   const filteredRequests = useMemo(
-    () => member.requests.filter((req) => req.category === requestTab),
-    [member.requests, requestTab]
+    () => requests.filter((req) => req.category === requestTab),
+    [requests, requestTab]
   );
 
   const requestTotalPages = Math.max(
@@ -514,14 +532,14 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
 
   const handleOpenEdit = () => {
     setEditForm({
-      name: member.name,
-      age: String(member.age),
-      city: member.city,
-      mobile: member.personal.mobile,
-      email: member.personal.email,
-      education: member.educationProfession.education,
-      profession: member.educationProfession.profession,
-      about: member.about,
+      name: member.name ?? "",
+      age: String(member.age ?? ""),
+      city: member.city ?? "",
+      mobile: personal.mobile ?? "",
+      email: personal.email ?? "",
+      education: educationProfession.education ?? "",
+      profession: educationProfession.profession ?? "",
+      about: member.about ?? "",
     });
     setEditModalOpen(true);
   };
@@ -655,22 +673,25 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               className="md-avatar"
             />
           ) : (
-            <div className="md-avatar-fallback">{getInitials(member.name)}</div>
+            <div className="md-avatar-fallback">
+              {getInitials(member.name ?? "M")}
+            </div>
           )}
 
           <div className="md-header-info">
             <h2 className="md-name">{member.name}</h2>
             <p className="md-meta">
-              {member.id} &bull; {member.age} &bull; {member.city} &bull;{" "}
-              {member.educationProfession.profession} &bull; Managed by{" "}
-              {member.managedBy}
+              {member.id} &bull; {member.age ?? "--"} &bull;{" "}
+              {member.city ?? "--"} &bull;{" "}
+              {educationProfession.profession ?? "Not specified"} &bull; Managed
+              by {member.managedBy ?? "Self"}
             </p>
             <div className="md-badges">
               <span className={verificationBadge.className}>
                 {verificationBadge.label}
               </span>
-              <span className={getPlanBadgeClass(member.plan)}>
-                {member.plan}
+              <span className={getPlanBadgeClass(member.plan ?? "Free")}>
+                {member.plan ?? "Free"}
               </span>
               <span
                 className={
@@ -679,7 +700,7 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                     : "md-badge md-badge-red"
                 }
               >
-                {member.accountStatus}
+                {member.accountStatus ?? "Active"}
               </span>
             </div>
           </div>
@@ -742,22 +763,22 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                 <InfoItem
                   icon={ICONS.phone}
                   label="Mobile"
-                  value={member.personal.mobile}
+                  value={personal.mobile ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.mail}
                   label="Email"
-                  value={member.personal.email}
+                  value={personal.email ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.calendar}
                   label="Date of Birth"
-                  value={member.personal.dob}
+                  value={personal.dob ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.clock}
                   label="Time of Birth"
-                  value={member.personal.timeOfBirth}
+                  value={personal.timeOfBirth ?? ""}
                 />
               </div>
 
@@ -765,22 +786,22 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                 <InfoItem
                   icon={ICONS.pin}
                   label="Place of Birth"
-                  value={member.personal.placeOfBirth}
+                  value={personal.placeOfBirth ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.users}
                   label="Sub-Caste"
-                  value={member.subCaste}
+                  value={member.subCaste ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.user}
                   label="Gender"
-                  value={member.gender}
+                  value={member.gender ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.heart}
                   label="Marital Status"
-                  value={member.personal.maritalStatus}
+                  value={personal.maritalStatus ?? ""}
                 />
               </div>
 
@@ -788,22 +809,22 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                 <InfoItem
                   icon={ICONS.drop}
                   label="Blood Group"
-                  value={member.personal.bloodGroup}
+                  value={personal.bloodGroup ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.smile}
                   label="Complexion"
-                  value={member.personal.complexion}
+                  value={personal.complexion ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.ruler}
                   label="Height"
-                  value={member.personal.height}
+                  value={personal.height ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.scale}
                   label="Weight"
-                  value={member.personal.weight}
+                  value={personal.weight ?? ""}
                 />
               </div>
 
@@ -811,22 +832,22 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                 <InfoItem
                   icon={ICONS.flame}
                   label="Manglik"
-                  value={member.personal.manglik}
+                  value={personal.manglik ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.accessibility}
                   label="Physical Disability"
-                  value={member.personal.physicalDisability}
+                  value={personal.physicalDisability ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.utensils}
                   label="Diet"
-                  value={member.personal.diet}
+                  value={personal.diet ?? ""}
                 />
                 <InfoItem
                   icon={ICONS.glasses}
                   label="Spectacles"
-                  value={member.personal.spectacles}
+                  value={personal.spectacles ?? ""}
                 />
               </div>
             </div>
@@ -842,34 +863,34 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <InfoItem
                 icon={ICONS.globe}
                 label="Country"
-                value={member.address.country}
+                value={address.country ?? ""}
               />
               <InfoItem
                 icon={ICONS.globe}
                 label="State"
-                value={member.address.state}
+                value={address.state ?? ""}
               />
               <InfoItem
                 icon={ICONS.building}
                 label="City"
-                value={member.address.city}
+                value={address.city ?? ""}
               />
               <InfoItem
                 icon={ICONS.landmark}
                 label="Landmark"
-                value={member.address.landmark}
+                value={address.landmark ?? ""}
               />
             </div>
             <div className="md-col">
               <InfoItem
                 icon={ICONS.home}
                 label="House/Flat no"
-                value={member.address.houseFlatNo}
+                value={address.houseFlatNo ?? ""}
               />
               <InfoItem
                 icon={ICONS.map}
                 label="PINCODE"
-                value={member.address.pincode}
+                value={address.pincode ?? ""}
               />
             </div>
           </div>
@@ -884,51 +905,51 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <InfoItem
                 icon={ICONS.user}
                 label="Father's Name"
-                value={member.family.fatherName}
+                value={family.fatherName ?? ""}
               />
               <InfoItem
                 icon={ICONS.user}
                 label="Mother's Name"
-                value={member.family.motherName}
+                value={family.motherName ?? ""}
               />
               <InfoItem
                 icon={ICONS.phone}
                 label="Father's/Mother's Mobile No."
-                value={member.family.parentMobile}
+                value={family.parentMobile ?? ""}
               />
             </div>
             <div className="md-col">
               <InfoItem
                 icon={ICONS.users}
                 label="Brother"
-                value={member.family.brothers}
+                value={family.brothers ?? ""}
               />
               <InfoItem
                 icon={ICONS.users}
                 label="Sister"
-                value={member.family.sisters}
+                value={family.sisters ?? ""}
               />
               <InfoItem
                 icon={ICONS.pin}
                 label="Family Native Region"
-                value={member.family.nativeRegion}
+                value={family.nativeRegion ?? ""}
               />
             </div>
             <div className="md-col">
               <InfoItem
                 icon={ICONS.pin}
                 label="Family Native Village/Town"
-                value={member.family.nativeVillage}
+                value={family.nativeVillage ?? ""}
               />
               <InfoItem
                 icon={ICONS.rupee}
                 label="Family Wealth"
-                value={member.family.wealth}
+                value={family.wealth ?? ""}
               />
               <InfoItem
                 icon={ICONS.network}
                 label="Family Relatives"
-                value={member.family.relatives}
+                value={family.relatives ?? ""}
               />
             </div>
           </div>
@@ -942,22 +963,22 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
             <InfoItem
               icon={ICONS.gradCap}
               label="Education"
-              value={member.educationProfession.education}
+              value={educationProfession.education ?? ""}
             />
             <InfoItem
               icon={ICONS.briefcase}
               label="Profession"
-              value={member.educationProfession.profession}
+              value={educationProfession.profession ?? ""}
             />
             <InfoItem
               icon={ICONS.pin}
               label="Job Location"
-              value={member.educationProfession.jobLocation}
+              value={educationProfession.jobLocation ?? ""}
             />
             <InfoItem
               icon={ICONS.rupee}
               label="Annual Income (approx.)"
-              value={member.educationProfession.annualIncome}
+              value={educationProfession.annualIncome ?? ""}
             />
           </div>
         </div>
@@ -966,9 +987,9 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
       {activeTab === "photos" ? (
         <div className="md-card">
           <h3 className="md-section-title">Photos</h3>
-          {member.photos.length > 0 ? (
+          {photos.length > 0 ? (
             <div className="md-photos-grid">
-              {member.photos.map((photo) => (
+              {photos.map((photo) => (
                 <div key={photo.id} className="md-photo-card">
                   <div className="md-photo-frame">
                     {photo.url ? (
@@ -1016,56 +1037,56 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
               <InfoItem
                 icon={ICONS.user}
                 label="Age"
-                value={member.expectations.age}
+                value={expectations.age ?? ""}
               />
               <InfoItem
                 icon={ICONS.ruler}
                 label="Height"
-                value={member.expectations.height}
+                value={expectations.height ?? ""}
               />
               <InfoItem
                 icon={ICONS.utensils}
                 label="Diet"
-                value={member.expectations.diet}
+                value={expectations.diet ?? ""}
               />
               <InfoItem
                 icon={ICONS.heart}
                 label="Marital Status"
-                value={member.expectations.maritalStatus}
+                value={expectations.maritalStatus ?? ""}
               />
             </div>
             <div className="md-col">
               <InfoItem
                 icon={ICONS.users}
                 label="Caste"
-                value={member.expectations.caste}
+                value={expectations.caste ?? ""}
               />
               <InfoItem
                 icon={ICONS.flame}
                 label="Manglik"
-                value={member.expectations.manglik}
+                value={expectations.manglik ?? ""}
               />
               <InfoItem
                 icon={ICONS.globe}
                 label="Preferred Country"
-                value={member.expectations.preferredCountry}
+                value={expectations.preferredCountry ?? ""}
               />
               <InfoItem
                 icon={ICONS.pin}
                 label="Preferred City"
-                value={member.expectations.preferredCity}
+                value={expectations.preferredCity ?? ""}
               />
             </div>
             <div className="md-col">
               <InfoItem
                 icon={ICONS.gradCap}
                 label="Education"
-                value={member.expectations.education}
+                value={expectations.education ?? ""}
               />
               <InfoItem
                 icon={ICONS.rupee}
                 label="Earning"
-                value={member.expectations.earning}
+                value={expectations.earning ?? ""}
               />
             </div>
           </div>
@@ -1088,8 +1109,8 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
                 </tr>
               </thead>
               <tbody>
-                {member.subscriptions.length > 0 ? (
-                  member.subscriptions.map((sub) => (
+                {subscriptions.length > 0 ? (
+                  subscriptions.map((sub) => (
                     <tr key={sub.id}>
                       <td>
                         <span className={getPlanBadgeClass(sub.plan)}>
@@ -1132,9 +1153,8 @@ function MemberDetailView({ member, allMembers }: MemberDetailViewProps) {
           <div className="md-subtabs-row">
             {REQUEST_SUBTABS.map((sub) => {
               const count =
-                member.requestTotals[sub.key] ??
-                member.requests.filter((req) => req.category === sub.key)
-                  .length;
+                requestTotals[sub.key] ??
+                requests.filter((req) => req.category === sub.key).length;
               return (
                 <button
                   key={sub.key}
@@ -1720,8 +1740,9 @@ export function MemberDetail() {
   const { memberId } = useParams<{ memberId: string }>();
   const navigate = useNavigate();
   const { members } = useMembers();
+  const safeMembers = Array.isArray(members) ? members : [];
 
-  const member = members.find((item) => item.id === memberId);
+  const member = safeMembers.find((item) => item.id === memberId);
 
   if (!member) {
     return (
@@ -1745,7 +1766,7 @@ export function MemberDetail() {
     <MemberDetailView
       key={member.id}
       member={member}
-      allMembers={members}
+      allMembers={safeMembers}
     />
   );
 }
