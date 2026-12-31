@@ -13,13 +13,18 @@ type MatchAnswer = "yes" | "no" | null;
 
 const PAGE_SIZE = 8;
 
-function getInitials(name: string): string {
-  return name
+function getInitials(name?: string | null): string {
+  const parts = String(name ?? "M")
     .trim()
     .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("");
+    .filter(Boolean);
+  if (parts.length === 0) return "M";
+  return (
+    parts
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? "")
+      .join("") || "M"
+  );
 }
 
 function getPlanBadgeClass(plan: PlanType): string {
@@ -74,11 +79,17 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
   const navigate = useNavigate();
   const { updateVerificationStatus } = useMembers();
 
+  const verificationStatus: VerificationStatus =
+    member.verificationStatus ?? "Not Submitted";
+  const personal = member.personal ?? {};
+  const educationProfession = member.educationProfession ?? {};
+  const photos = Array.isArray(member.photos) ? member.photos : [];
+
   const [nameMatches, setNameMatches] = useState<MatchAnswer>(
-    member.verificationStatus === "Verified" ? "yes" : null
+    verificationStatus === "Verified" ? "yes" : null
   );
   const [dobMatches, setDobMatches] = useState<MatchAnswer>(
-    member.verificationStatus === "Verified" ? "yes" : null
+    verificationStatus === "Verified" ? "yes" : null
   );
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -91,9 +102,9 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const statusMeta = getStatusBadgeMeta(member.verificationStatus);
-  const hasDocument = member.verificationStatus !== "Not Submitted";
-  const docUrl = member.photos[0]?.url ?? member.avatarUrl ?? null;
+  const statusMeta = getStatusBadgeMeta(verificationStatus);
+  const hasDocument = verificationStatus !== "Not Submitted";
+  const docUrl = photos[0]?.url ?? member.avatarUrl ?? null;
 
   const handleApprove = async () => {
     if (!hasDocument) return;
@@ -156,16 +167,17 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
         <div className="vq-header-info">
           <h2 className="vq-name">{member.name}</h2>
           <p className="vq-meta">
-            {member.id} &bull; {member.age} &bull; {member.city} &bull;{" "}
-            {member.educationProfession.profession} &bull; Managed by{" "}
-            {member.managedBy}
+            {member.id} &bull; {member.age ?? "--"} &bull;{" "}
+            {member.city ?? "--"} &bull;{" "}
+            {educationProfession.profession ?? "Not specified"} &bull; Managed
+            by {member.managedBy ?? "Self"}
           </p>
           <div className="vq-badges">
             <span className={statusMeta.className}>
               {statusMeta.detailLabel}
             </span>
-            <span className={getPlanBadgeClass(member.plan)}>
-              {member.plan}
+            <span className={getPlanBadgeClass(member.plan ?? "Free")}>
+              {member.plan ?? "Free"}
             </span>
             <span
               className={
@@ -174,7 +186,7 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
                   : "vq-badge vq-badge-red"
               }
             >
-              {member.accountStatus}
+              {member.accountStatus ?? "Active"}
             </span>
           </div>
         </div>
@@ -255,19 +267,19 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
             <div className="vq-info-item">
               <span className="vq-info-label">Date of Birth</span>
               <span className="vq-info-value">
-                {member.personal.dob || "Not specified"}
+                {personal.dob || "Not specified"}
               </span>
             </div>
             <div className="vq-info-item">
               <span className="vq-info-label">Mobile Number</span>
               <span className="vq-info-value">
-                {member.personal.mobile || "Not specified"}
+                {personal.mobile || "Not specified"}
               </span>
             </div>
             <div className="vq-info-item">
               <span className="vq-info-label">Email</span>
               <span className="vq-info-value">
-                {member.personal.email || "Not specified"}
+                {personal.email || "Not specified"}
               </span>
             </div>
           </div>
@@ -353,7 +365,7 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
             />
           </div>
 
-          {member.verificationStatus === "Verified" ? (
+          {verificationStatus === "Verified" ? (
             <div className="vq-status-note success">
               This member&apos;s ID is verified. Enter a reason above to reject
               if re-verification is needed.
@@ -382,14 +394,12 @@ function VerificationDetailView({ member }: { member: MemberRecord }) {
             <button
               type="button"
               className="vq-btn-approve"
-              disabled={
-                !hasDocument || member.verificationStatus === "Verified"
-              }
+              disabled={!hasDocument || verificationStatus === "Verified"}
               onClick={() => {
                 void handleApprove();
               }}
             >
-              {member.verificationStatus === "Verified"
+              {verificationStatus === "Verified"
                 ? "Already Verified"
                 : "Approve & mark verified"}
             </button>
@@ -450,6 +460,7 @@ export function VerificationQueue() {
   const { memberId } = useParams<{ memberId?: string }>();
   const navigate = useNavigate();
   const { members } = useMembers();
+  const safeMembers = Array.isArray(members) ? members : [];
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] =
@@ -460,40 +471,48 @@ export function VerificationQueue() {
     let verified = 0;
     let pending = 0;
     let notSubmitted = 0;
-    members.forEach((m) => {
-      if (m.verificationStatus === "Verified") verified += 1;
-      else if (m.verificationStatus === "Pending") pending += 1;
+    safeMembers.forEach((m) => {
+      if (m?.verificationStatus === "Verified") verified += 1;
+      else if (m?.verificationStatus === "Pending") pending += 1;
       else notSubmitted += 1;
     });
     return {
-      All: members.length,
+      All: safeMembers.length,
       Verified: verified,
       Pending: pending,
       "Not Submitted": notSubmitted,
     };
-  }, [members]);
+  }, [safeMembers]);
 
   const filteredMembers = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return members.filter((member) => {
-      if (
-        activeFilter !== "All" &&
-        member.verificationStatus !== activeFilter
-      ) {
+    return safeMembers.filter((member) => {
+      const status = member?.verificationStatus ?? "Not Submitted";
+      if (activeFilter !== "All" && status !== activeFilter) {
         return false;
       }
       if (query) {
         const matches =
-          member.id.toLowerCase().includes(query) ||
-          member.name.toLowerCase().includes(query) ||
-          member.subCaste.toLowerCase().includes(query) ||
-          member.city.toLowerCase().includes(query) ||
-          member.personal.email.toLowerCase().includes(query);
+          String(member?.id ?? "")
+            .toLowerCase()
+            .includes(query) ||
+          String(member?.name ?? "")
+            .toLowerCase()
+            .includes(query) ||
+          String(member?.subCaste ?? "")
+            .toLowerCase()
+            .includes(query) ||
+          String(member?.city ?? "")
+            .toLowerCase()
+            .includes(query) ||
+          String(member?.personal?.email ?? "")
+            .toLowerCase()
+            .includes(query);
         if (!matches) return false;
       }
       return true;
     });
-  }, [members, activeFilter, searchQuery]);
+  }, [safeMembers, activeFilter, searchQuery]);
 
   const totalPages = Math.max(
     1,
@@ -507,7 +526,7 @@ export function VerificationQueue() {
   }, [filteredMembers, safePage]);
 
   if (memberId) {
-    const selectedMember = members.find((item) => item.id === memberId);
+    const selectedMember = safeMembers.find((item) => item.id === memberId);
     if (!selectedMember) {
       return (
         <div className="vq-wrap">
@@ -646,19 +665,19 @@ export function VerificationQueue() {
               {pagedRows.length > 0 ? (
                 pagedRows.map((member) => {
                   const statusMeta = getStatusBadgeMeta(
-                    member.verificationStatus
+                    member.verificationStatus ?? "Not Submitted"
                   );
                   return (
                     <tr key={member.id}>
                       <td>{member.id}</td>
                       <td>{member.name}</td>
-                      <td>{member.age}</td>
-                      <td>{member.gender}</td>
-                      <td>{member.managedBy}</td>
-                      <td>{member.subCaste}</td>
+                      <td>{member.age ?? "--"}</td>
+                      <td>{member.gender ?? "--"}</td>
+                      <td>{member.managedBy ?? "Self"}</td>
+                      <td>{member.subCaste ?? "—"}</td>
                       <td>
-                        <span className={getPlanBadgeClass(member.plan)}>
-                          {member.plan}
+                        <span className={getPlanBadgeClass(member.plan ?? "Free")}>
+                          {member.plan ?? "Free"}
                         </span>
                       </td>
                       <td>
@@ -666,8 +685,8 @@ export function VerificationQueue() {
                           {statusMeta.label}
                         </span>
                       </td>
-                      <td>{member.profileCompletion}%</td>
-                      <td>{member.joined}</td>
+                      <td>{Number(member.profileCompletion ?? 0)}%</td>
+                      <td>{member.joined ?? "—"}</td>
                       <td>
                         <button
                           type="button"

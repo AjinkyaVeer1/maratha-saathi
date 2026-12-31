@@ -34,13 +34,18 @@ const STATUS_OPTIONS: readonly ReportStatus[] = [
 
 const PAGE_SIZE = 8;
 
-function getInitials(name: string): string {
-  return name
+function getInitials(name?: string | null): string {
+  const parts = String(name ?? "M")
     .trim()
     .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("");
+    .filter(Boolean);
+  if (parts.length === 0) return "M";
+  return (
+    parts
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? "")
+      .join("") || "M"
+  );
 }
 
 function getPriorityBadgeClass(priority: ReportPriority): string {
@@ -175,13 +180,17 @@ function ReportDetailView({
 }: ReportDetailViewProps) {
   const navigate = useNavigate();
   const { updateReportStatus } = useMembers();
-  const [draftStatus, setDraftStatus] = useState<ReportStatus>(report.status);
+  const [draftStatus, setDraftStatus] = useState<ReportStatus>(
+    report.status ?? "In Process"
+  );
   const [saving, setSaving] = useState(false);
 
   const displayName = member?.name ?? "Unknown Member";
   const displayId = member?.id ?? report.memberId;
+  const profession =
+    member?.educationProfession?.profession ?? "Not specified";
   const verificationBadge = member
-    ? getVerificationBadge(member.verificationStatus)
+    ? getVerificationBadge(member.verificationStatus ?? "Not Submitted")
     : null;
 
   const handleSave = async () => {
@@ -234,7 +243,7 @@ function ReportDetailView({
             <h2 className="rep-name">{displayName}</h2>
             <p className="rep-meta">
               {member
-                ? `${displayId} • ${member.age} • ${member.city} • ${member.educationProfession.profession} • Managed by ${member.managedBy}`
+                ? `${displayId} • ${member.age ?? "--"} • ${member.city ?? "--"} • ${profession} • Managed by ${member.managedBy ?? "Self"}`
                 : `${displayId} • Ticket #${report.ticket}`}
             </p>
             {member && verificationBadge ? (
@@ -242,8 +251,8 @@ function ReportDetailView({
                 <span className={verificationBadge.className}>
                   {verificationBadge.label}
                 </span>
-                <span className={getPlanBadgeClass(member.plan)}>
-                  {member.plan}
+                <span className={getPlanBadgeClass(member.plan ?? "Free")}>
+                  {member.plan ?? "Free"}
                 </span>
                 <span
                   className={
@@ -252,7 +261,7 @@ function ReportDetailView({
                       : "rep-badge rep-badge-red"
                   }
                 >
-                  {member.accountStatus}
+                  {member.accountStatus ?? "Active"}
                 </span>
               </div>
             ) : null}
@@ -276,8 +285,8 @@ function ReportDetailView({
 
         <div className="rep-priority-row">
           <span>Priority:</span>
-          <span className={getPriorityBadgeClass(report.priority)}>
-            {report.priority}
+          <span className={getPriorityBadgeClass(report.priority ?? "Low")}>
+            {report.priority ?? "Low"}
           </span>
         </div>
 
@@ -340,6 +349,8 @@ export function Reports() {
   const { ticketId } = useParams<{ ticketId?: string }>();
   const navigate = useNavigate();
   const { members, reports } = useMembers();
+  const safeMembers = Array.isArray(members) ? members : [];
+  const safeReports = Array.isArray(reports) ? reports : [];
   const filterRowRef = useRef<HTMLDivElement | null>(null);
 
   const [searchInput, setSearchInput] = useState("");
@@ -384,39 +395,41 @@ export function Reports() {
 
   const membersById = useMemo(() => {
     const map = new Map<string, MemberRecord>();
-    members.forEach((member) => map.set(member.id, member));
+    safeMembers.forEach((member) => {
+      if (member?.id) map.set(member.id, member);
+    });
     return map;
-  }, [members]);
+  }, [safeMembers]);
 
   const filteredReports = useMemo(() => {
     const query = appliedQuery.trim().toLowerCase();
 
-    return reports.filter((report) => {
-      const member = membersById.get(report.memberId);
+    return safeReports.filter((report) => {
+      const member = membersById.get(report?.memberId ?? "");
 
       if (query) {
         const matches =
-          report.ticket.toLowerCase().includes(query) ||
-          report.memberId.toLowerCase().includes(query) ||
-          (member?.name ?? "").toLowerCase().includes(query) ||
-          report.issue.toLowerCase().includes(query) ||
-          report.description.toLowerCase().includes(query);
+          String(report?.ticket ?? "").toLowerCase().includes(query) ||
+          String(report?.memberId ?? "").toLowerCase().includes(query) ||
+          String(member?.name ?? "").toLowerCase().includes(query) ||
+          String(report?.issue ?? "").toLowerCase().includes(query) ||
+          String(report?.description ?? "").toLowerCase().includes(query);
         if (!matches) return false;
       }
 
       if (
         appliedFilters.priority &&
-        report.priority !== appliedFilters.priority
+        report?.priority !== appliedFilters.priority
       ) {
         return false;
       }
-      if (appliedFilters.status && report.status !== appliedFilters.status) {
+      if (appliedFilters.status && report?.status !== appliedFilters.status) {
         return false;
       }
 
       return true;
     });
-  }, [reports, membersById, appliedQuery, appliedFilters]);
+  }, [safeReports, membersById, appliedQuery, appliedFilters]);
 
   const totalPages = Math.max(1, Math.ceil(filteredReports.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -444,8 +457,8 @@ export function Reports() {
   };
 
   if (ticketId) {
-    const selectedReport = reports.find(
-      (item) => item.ticket === ticketId || item.id === ticketId
+    const selectedReport = safeReports.find(
+      (item) => item?.ticket === ticketId || item?.id === ticketId
     );
 
     if (!selectedReport) {
@@ -624,13 +637,21 @@ export function Reports() {
                         {report.description}
                       </td>
                       <td>
-                        <span className={getPriorityBadgeClass(report.priority)}>
-                          {report.priority}
+                        <span
+                          className={getPriorityBadgeClass(
+                            report.priority ?? "Low"
+                          )}
+                        >
+                          {report.priority ?? "Low"}
                         </span>
                       </td>
                       <td>
-                        <span className={getStatusBadgeClass(report.status)}>
-                          {report.status}
+                        <span
+                          className={getStatusBadgeClass(
+                            report.status ?? "In Process"
+                          )}
+                        >
+                          {report.status ?? "In Process"}
                         </span>
                       </td>
                       <td>
