@@ -25,7 +25,7 @@ const EMPTY_FILTERS: MemberFilters = {
 
 const PAGE_SIZE = 8;
 
-function planBadgeClass(plan: MemberRecord["plan"]): string {
+function planBadgeClass(plan: MemberRecord["plan"] | undefined): string {
   if (plan === "Gold") return "ms-badge ms-badge-gold";
   if (plan === "Silver") return "ms-badge ms-badge-silver";
   return "ms-badge ms-badge-free";
@@ -47,6 +47,7 @@ function renderStatusBadge(member: MemberRecord) {
 export function Users() {
   const navigate = useNavigate();
   const { members } = useMembers();
+  const safeMembers = Array.isArray(members) ? members : [];
 
   const [searchInput, setSearchInput] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
@@ -58,14 +59,27 @@ export function Users() {
   const filteredMembers = useMemo(() => {
     const query = appliedQuery.trim().toLowerCase();
 
-    return members.filter((member) => {
+    return safeMembers.filter((member) => {
       if (query) {
+        const raw = member as MemberRecord & {
+          email?: string;
+          mobile?: string;
+          sub_caste?: string;
+        };
+        const email = String(member.personal?.email ?? raw.email ?? "").toLowerCase();
+        const mobile = String(member.personal?.mobile ?? raw.mobile ?? "").toLowerCase();
+        const subCaste = String(member.subCaste ?? raw.sub_caste ?? "").toLowerCase();
+        const city = String(member.city ?? "").toLowerCase();
+        const id = String(member.id ?? "").toLowerCase();
+        const name = String(member.name ?? "").toLowerCase();
+
         const matchesText =
-          member.id.toLowerCase().includes(query) ||
-          member.name.toLowerCase().includes(query) ||
-          member.subCaste.toLowerCase().includes(query) ||
-          member.city.toLowerCase().includes(query) ||
-          member.personal.email.toLowerCase().includes(query);
+          id.includes(query) ||
+          name.includes(query) ||
+          subCaste.includes(query) ||
+          city.includes(query) ||
+          email.includes(query) ||
+          mobile.includes(query);
         if (!matchesText) return false;
       }
 
@@ -88,6 +102,7 @@ export function Users() {
         return false;
       }
       if (appliedFilters.status) {
+        const completion = Number(member.profileCompletion ?? 0);
         if (
           appliedFilters.status === "ID verified" &&
           (member.verificationStatus !== "Verified" ||
@@ -105,7 +120,7 @@ export function Users() {
         if (
           appliedFilters.status === "Incomplete profile" &&
           member.verificationStatus !== "Not Submitted" &&
-          member.profileCompletion >= 85
+          completion >= 85
         ) {
           return false;
         }
@@ -119,7 +134,7 @@ export function Users() {
 
       return true;
     });
-  }, [members, appliedQuery, appliedFilters]);
+  }, [safeMembers, appliedQuery, appliedFilters]);
 
   const paginatedRows = useMemo(() => {
     const start = (page - 1) * PAGE_SIZE;
@@ -143,15 +158,17 @@ export function Users() {
 
   const columns: ReadonlyArray<TableColumn<MemberRecord>> = [
     { key: "id", header: "User ID", render: (m) => m.id },
-    { key: "name", header: "Name", render: (m) => m.name },
-    { key: "age", header: "Age", render: (m) => m.age },
-    { key: "gender", header: "Gender", render: (m) => m.gender },
-    { key: "managedBy", header: "Managed By", render: (m) => m.managedBy },
-    { key: "subCaste", header: "Sub Caste", render: (m) => m.subCaste },
+    { key: "name", header: "Name", render: (m) => m.name ?? "—" },
+    { key: "age", header: "Age", render: (m) => m.age ?? "—" },
+    { key: "gender", header: "Gender", render: (m) => m.gender ?? "—" },
+    { key: "managedBy", header: "Managed By", render: (m) => m.managedBy ?? "Self" },
+    { key: "subCaste", header: "Sub Caste", render: (m) => m.subCaste ?? "—" },
     {
       key: "plan",
       header: "Plan",
-      render: (m) => <span className={planBadgeClass(m.plan)}>{m.plan}</span>,
+      render: (m) => (
+        <span className={planBadgeClass(m.plan)}>{m.plan ?? "Free"}</span>
+      ),
     },
     {
       key: "status",
@@ -161,9 +178,9 @@ export function Users() {
     {
       key: "profile",
       header: "Profile",
-      render: (m) => `${m.profileCompletion}%`,
+      render: (m) => `${Number(m.profileCompletion ?? 0)}%`,
     },
-    { key: "joined", header: "Joined", render: (m) => m.joined },
+    { key: "joined", header: "Joined", render: (m) => m.joined ?? "—" },
     {
       key: "view",
       header: "View",
