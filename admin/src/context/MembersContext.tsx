@@ -135,6 +135,175 @@ function formatNowTimestamp(): string {
   return `Today, ${time}`;
 }
 
+function parseJsonObject(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value === "string" && value.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function strField(
+  obj: Record<string, unknown>,
+  key: string,
+  fallback = "",
+): string {
+  const val = obj[key];
+  return typeof val === "string" ? val : fallback;
+}
+
+function normalizeMember(
+  raw: Record<string, unknown>,
+  index: number,
+): MemberRecord {
+  const addrJson = parseJsonObject(raw.address_json ?? raw.address);
+  const famJson = parseJsonObject(raw.family_json ?? raw.family);
+  const prefsJson = parseJsonObject(raw.preferences_json ?? raw.expectations);
+  const rawPersonal = parseJsonObject(raw.personal);
+  const rawEdu = parseJsonObject(raw.educationProfession);
+
+  const city = String(raw.city ?? addrJson.city ?? "");
+  const name = String(raw.name ?? "");
+
+  const parsedAge = Number(raw.age);
+  const age = Number.isFinite(parsedAge) && parsedAge > 0 ? parsedAge : 0;
+
+  const genderRaw = String(raw.gender ?? "Male");
+  const gender = (
+    genderRaw === "Female" || genderRaw === "Other" ? genderRaw : "Male"
+  ) as MemberRecord["gender"];
+
+  const managedRaw = String(raw.managedBy ?? raw.managed_by ?? "Self");
+  const managedBy = (
+    managedRaw === "Family" || managedRaw === "Parent" ? managedRaw : "Self"
+  ) as MemberRecord["managedBy"];
+
+  const verificationRaw = String(
+    raw.verificationStatus ?? raw.verification_status ?? "Not Submitted",
+  );
+  const verificationStatus: VerificationStatus =
+    verificationRaw === "Verified" || verificationRaw === "Pending"
+      ? verificationRaw
+      : "Not Submitted";
+
+  const accountRaw = String(
+    raw.accountStatus ?? raw.account_status ?? "Active",
+  );
+  const accountStatus: AccountStatus =
+    accountRaw === "Suspended" ? "Suspended" : "Active";
+
+  const planRaw = String(raw.plan ?? "Free");
+  const plan = (
+    planRaw === "Gold" || planRaw === "Silver" ? planRaw : "Free"
+  ) as MemberRecord["plan"];
+
+  const personal: MemberRecord["personal"] = {
+    mobile: strField(rawPersonal, "mobile", String(raw.mobile ?? "")),
+    email: strField(rawPersonal, "email", String(raw.email ?? "")),
+    dob: strField(rawPersonal, "dob", String(raw.dob ?? "")),
+    timeOfBirth: strField(rawPersonal, "timeOfBirth", ""),
+    placeOfBirth: strField(rawPersonal, "placeOfBirth", city),
+    maritalStatus: strField(
+      rawPersonal,
+      "maritalStatus",
+      String(raw.marital_status ?? ""),
+    ),
+    bloodGroup: strField(rawPersonal, "bloodGroup", ""),
+    complexion: strField(rawPersonal, "complexion", ""),
+    height: strField(rawPersonal, "height", ""),
+    weight: strField(rawPersonal, "weight", ""),
+    manglik: strField(rawPersonal, "manglik", ""),
+    physicalDisability: strField(rawPersonal, "physicalDisability", ""),
+    diet: strField(rawPersonal, "diet", ""),
+    spectacles: strField(rawPersonal, "spectacles", ""),
+  };
+
+  const address: MemberRecord["address"] = {
+    country: strField(addrJson, "country", "India"),
+    state: strField(addrJson, "state", ""),
+    city: strField(addrJson, "city", city),
+    landmark: strField(addrJson, "landmark", ""),
+    houseFlatNo: strField(addrJson, "houseFlatNo", ""),
+    pincode: strField(addrJson, "pincode", ""),
+  };
+
+  const family: MemberRecord["family"] = {
+    fatherName: strField(famJson, "fatherName", ""),
+    motherName: strField(famJson, "motherName", ""),
+    parentMobile: strField(famJson, "parentMobile", ""),
+    brothers: strField(famJson, "brothers", ""),
+    sisters: strField(famJson, "sisters", ""),
+    nativeRegion: strField(famJson, "nativeRegion", ""),
+    nativeVillage: strField(famJson, "nativeVillage", ""),
+    wealth: strField(famJson, "wealth", ""),
+    relatives: strField(famJson, "relatives", ""),
+  };
+
+  const educationProfession: MemberRecord["educationProfession"] = {
+    education: strField(rawEdu, "education", String(raw.education ?? "")),
+    profession: strField(rawEdu, "profession", String(raw.profession ?? "")),
+    jobLocation: strField(rawEdu, "jobLocation", ""),
+    annualIncome: strField(rawEdu, "annualIncome", ""),
+  };
+
+  const expectations: MemberRecord["expectations"] = {
+    age: strField(prefsJson, "age", ""),
+    height: strField(prefsJson, "height", ""),
+    diet: strField(prefsJson, "diet", ""),
+    maritalStatus: strField(prefsJson, "maritalStatus", ""),
+    caste: strField(prefsJson, "caste", ""),
+    manglik: strField(prefsJson, "manglik", ""),
+    preferredCountry: strField(prefsJson, "preferredCountry", ""),
+    preferredCity: strField(prefsJson, "preferredCity", ""),
+    education: strField(prefsJson, "education", ""),
+    earning: strField(prefsJson, "earning", ""),
+  };
+
+  return {
+    ...(raw as unknown as MemberRecord),
+    id: String(raw.id ?? `MS-${index + 1}`),
+    name,
+    age,
+    gender,
+    city,
+    managedBy,
+    subCaste: String(raw.subCaste ?? raw.sub_caste ?? "—"),
+    plan,
+    verificationStatus,
+    accountStatus,
+    profileCompletion: Number(
+      raw.profileCompletion ?? raw.profile_completion ?? 0,
+    ),
+    joined: String(
+      raw.joined ?? raw.joinedDate ?? raw.joined_date ?? raw.created_at ?? "—",
+    ),
+    about: String(raw.about ?? ""),
+    personal,
+    address,
+    family,
+    educationProfession,
+    expectations,
+    photos: Array.isArray(raw.photos)
+      ? (raw.photos as MemberRecord["photos"])
+      : [],
+    subscriptions: Array.isArray(raw.subscriptions)
+      ? (raw.subscriptions as MemberRecord["subscriptions"])
+      : [],
+    requests: Array.isArray(raw.requests)
+      ? (raw.requests as MemberRecord["requests"])
+      : [],
+  };
+}
+
 function normalizeActivity(
   raw: Record<string, unknown>,
   index: number,
@@ -246,18 +415,10 @@ export function MembersProvider({ children }: { children: ReactNode }) {
         ]);
 
       if (membersRes.status === "fulfilled") {
-        const normalized = (membersRes.value.members ?? []).map((raw) => ({
-          ...raw,
-          profileCompletion: Number(
-            raw.profileCompletion ?? raw.profile_completion ?? 0,
-          ),
-          managedBy: String(raw.managedBy ?? raw.managed_by ?? "Self"),
-          subCaste: String(raw.subCaste ?? raw.sub_caste ?? "—"),
-          joinedDate: String(
-            raw.joinedDate ?? raw.joined_date ?? raw.created_at ?? "—",
-          ),
-        })) as unknown as MemberRecord[];
-        setMembers(normalized);
+        const list = Array.isArray(membersRes.value.members)
+          ? membersRes.value.members
+          : [];
+        setMembers(list.map(normalizeMember));
       }
       if (activitiesRes.status === "fulfilled") {
         setActivities(
@@ -341,7 +502,8 @@ export function MembersProvider({ children }: { children: ReactNode }) {
 
   const togglePhotoVisibility = async (memberId: string, photoId: string) => {
     const target = members.find((member) => member.id === memberId);
-    const targetPhoto = target?.photos.find((photo) => photo.id === photoId);
+    const photos = Array.isArray(target?.photos) ? target.photos : [];
+    const targetPhoto = photos.find((photo) => photo.id === photoId);
     if (!target || !targetPhoto) return;
 
     const nextVisible = !targetPhoto.visible;
@@ -352,10 +514,11 @@ export function MembersProvider({ children }: { children: ReactNode }) {
           ? member
           : {
               ...member,
-              photos: member.photos.map((photo) =>
-                photo.id === photoId
-                  ? { ...photo, visible: nextVisible }
-                  : photo,
+              photos: (Array.isArray(member.photos) ? member.photos : []).map(
+                (photo) =>
+                  photo.id === photoId
+                    ? { ...photo, visible: nextVisible }
+                    : photo,
               ),
             },
       ),
@@ -372,10 +535,11 @@ export function MembersProvider({ children }: { children: ReactNode }) {
             ? member
             : {
                 ...member,
-                photos: member.photos.map((photo) =>
-                  photo.id === photoId
-                    ? { ...photo, visible: targetPhoto.visible }
-                    : photo,
+                photos: (Array.isArray(member.photos) ? member.photos : []).map(
+                  (photo) =>
+                    photo.id === photoId
+                      ? { ...photo, visible: targetPhoto.visible }
+                      : photo,
                 ),
               },
         ),
@@ -412,17 +576,17 @@ export function MembersProvider({ children }: { children: ReactNode }) {
               city: updates.city,
               about: updates.about,
               personal: {
-                ...member.personal,
+                ...(member.personal ?? {}),
                 mobile: updates.mobile,
                 email: updates.email,
                 placeOfBirth: updates.city,
               },
               address: {
-                ...member.address,
+                ...(member.address ?? {}),
                 city: updates.city,
               },
               educationProfession: {
-                ...member.educationProfession,
+                ...(member.educationProfession ?? {}),
                 education: updates.education,
                 profession: updates.profession,
               },
